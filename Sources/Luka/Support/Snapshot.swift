@@ -1,5 +1,6 @@
 import AppKit
 import LukaCore
+import LukaKit
 
 /// `--snapshot <dir>`: periodically writes each window to PNG and the transcript to text.
 /// For checking layout on machines where screen capture isn't allowed.

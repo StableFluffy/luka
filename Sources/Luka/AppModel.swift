@@ -1,5 +1,6 @@
 import AppKit
 import LukaCore
+import LukaKit
 import SwiftUI
 
 enum CaptionStyle: String, CaseIterable, Sendable {
@@ -16,56 +17,48 @@ enum CaptionVisibility: String, CaseIterable, Sendable {
 @MainActor
 @Observable
 final class AppModel {
-    enum Status: Equatable {
-        case idle, connecting, live, paused, reconnecting
-        /// Paused by itself because it went quiet; capture keeps running locally to notice sound again.
-        case standby
-        case error(String)
-    }
+    typealias Status = ListeningEngine.Status
+    typealias KeyState = ListeningEngine.KeyState
 
     let store = SessionStore()
+    /// Streams, standby and the key's region. Shared with the iOS app.
+    @ObservationIgnored let engine: ListeningEngine
     /// The session audio goes into. Captions always show this one.
-    private(set) var transcript = Transcript()
+    private(set) var transcript: Transcript {
+        get { engine.transcript }
+        set { engine.transcript = newValue }
+    }
     /// The session shown in the transcript window.
     var selectedID: UUID?
     @ObservationIgnored private var autosave: Timer?
     @ObservationIgnored var openTranscript: () -> Void = {}
     @ObservationIgnored var closeTranscript: () -> Void = {}
     @ObservationIgnored var openSettings: () -> Void = {}
-    @ObservationIgnored let client = SonioxStreams()
     @ObservationIgnored let audio = AudioPipeline()
     @ObservationIgnored private let defaults = UserDefaults.standard
-    @ObservationIgnored private var idleDisconnect: DispatchWorkItem?
-    @ObservationIgnored private var quiet: QuietGate
-    /// The last 2 s heard during standby, sent on waking so the first words aren't lost.
-    @ObservationIgnored private var preroll: [Data] = []
     @ObservationIgnored let feedFile: URL?
 
-    private(set) var status: Status = .idle { didSet { if status != oldValue { followStatusWithCaptions() } } }
-    private(set) var level: Float = 0
-    private(set) var startedAt: Date?
+    var status: Status { engine.status }
+    var level: Float { engine.level }
+    var startedAt: Date? { engine.startedAt }
 
     var apiKey: String {
-        didSet {
-            SecretStore.save(apiKey)
-            if apiKey != oldValue { checkKey(after: .milliseconds(600)) }
+        get { engine.apiKey }
+        set {
+            SecretStore.save(newValue)
+            engine.apiKey = newValue
         }
     }
     /// Where the key's Soniox project lives. Found from the key, never chosen.
-    private(set) var region: SonioxRegion {
-        didSet {
-            store(region.rawValue, "region")
-            if region != oldValue { streamSettingsChanged() }
-        }
-    }
+    var region: SonioxRegion { engine.region }
 
-    var mode: TranslationMode { didSet { store(mode.rawValue, "mode"); streamSettingsChanged() } }
+    var mode: TranslationMode { didSet { store(mode.rawValue, "mode"); engine.settingsChanged() } }
     /// Soniox code, or "auto".
-    var source: String { didSet { store(source, "source"); streamSettingsChanged() } }
-    var target: String { didSet { store(target, "target"); streamSettingsChanged() } }
-    var languageA: String { didSet { store(languageA, "languageA"); streamSettingsChanged() } }
-    var languageB: String { didSet { store(languageB, "languageB"); streamSettingsChanged() } }
-    var languageC: String { didSet { store(languageC, "languageC"); streamSettingsChanged() } }
+    var source: String { didSet { store(source, "source"); engine.settingsChanged() } }
+    var target: String { didSet { store(target, "target"); engine.settingsChanged() } }
+    var languageA: String { didSet { store(languageA, "languageA"); engine.settingsChanged() } }
+    var languageB: String { didSet { store(languageB, "languageB"); engine.settingsChanged() } }
+    var languageC: String { didSet { store(languageC, "languageC"); engine.settingsChanged() } }
     var context: String { didSet { store(context, "context") } }
     var audioSource: AudioSource { didSet { store(audioSource.rawValue, "audioSource"); audioSourceChanged() } }
     /// Core Audio UID of the chosen input device; nil follows the system default.
@@ -77,10 +70,10 @@ final class AppModel {
         }
     }
     var pausesWhenQuiet: Bool {
-        didSet {
-            store(pausesWhenQuiet, "pausesWhenQuiet")
-            quiet.reset()
-            if !pausesWhenQuiet, status == .standby { wake() }
+        get { engine.pausesWhenQuiet }
+        set {
+            store(newValue, "pausesWhenQuiet")
+            engine.pausesWhenQuiet = newValue
         }
     }
 
@@ -130,9 +123,11 @@ final class AppModel {
     init() {
         let d = UserDefaults.standard
         let env = ProcessInfo.processInfo.environment
-        apiKey = SecretStore.read() ?? env["SONIOX_API_KEY"] ?? ""
-        let storedRegion = SonioxRegion(rawValue: d.string(forKey: "region") ?? "")
-        region = storedRegion ?? .us
+        engine = ListeningEngine(
+            apiKey: SecretStore.read() ?? env["SONIOX_API_KEY"] ?? "",
+            region: SonioxRegion(rawValue: d.string(forKey: "region") ?? ""),
+            pausesWhenQuiet: d.object(forKey: "pausesWhenQuiet") == nil ? true : d.bool(forKey: "pausesWhenQuiet"),
+            quietSeconds: d.object(forKey: "quietSeconds") == nil ? 180 : d.integer(forKey: "quietSeconds"))
         let preferred = Localizer.shared.resolved.rawValue
         mode = TranslationMode(rawValue: d.string(forKey: "mode") ?? "") ?? .translate
         source = d.string(forKey: "source") ?? "auto"
@@ -145,8 +140,6 @@ final class AppModel {
         context = d.string(forKey: "context") ?? ""
         audioSource = AudioSource(rawValue: d.string(forKey: "audioSource") ?? "") ?? .system
         microphone = d.string(forKey: "microphone")
-        pausesWhenQuiet = d.object(forKey: "pausesWhenQuiet") == nil ? true : d.bool(forKey: "pausesWhenQuiet")
-        quiet = QuietGate(sleepAfterSeconds: d.object(forKey: "quietSeconds") == nil ? 180 : d.integer(forKey: "quietSeconds"))
         captionLines = d.object(forKey: "captionLines") as? Int ?? 2
         captionFontSize = d.object(forKey: "captionFontSize") as? Double ?? 24
         captionShowsOriginal = d.bool(forKey: "captionShowsOriginal")
@@ -166,16 +159,20 @@ final class AppModel {
         let args = ProcessInfo.processInfo.arguments
         feedFile = args.firstIndex(of: "--feed").flatMap { args.indices.contains($0 + 1) ? URL(fileURLWithPath: args[$0 + 1]) : nil }
 
-        client.onEvent = { [weak self] lane, event in
-            if lane == 0 { self?.handle(event) } else { self?.handleTranslation(event, lane: lane) }
+        engine.config = { [weak self] in self?.sessionConfig ?? SessionConfig(mode: .transcribe, source: nil, target: "en", languageA: "en", languageB: "ko", context: "") }
+        engine.startCapture = { [weak self] in
+            guard let self else { return }
+            try await audio.start(audioSource, microphone: microphone, feedFile: feedFile)
         }
-        client.carryover = { [weak self] in self?.transcript.recentContext() }
+        engine.stopCapture = { [weak self] in self?.audio.stop() }
+        engine.onStatusChange = { [weak self] _ in self?.followStatusWithCaptions() }
+        engine.onRegionChange = { [weak self] in self?.store($0.rawValue, "region") }
+        engine.onNotice = { [weak self] in self?.show($0) }
         audio.onChunk = { [weak self] data, level in
-            Task { @MainActor in self?.heard(data, level: level) }
+            Task { @MainActor in self?.engine.heard(data, level: level) }
         }
         store.track(transcript)
         selectedID = transcript.id
-        if hasKey, storedRegion == nil { checkKey(after: .zero) }
         autosave = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.saveLive() }
         }
@@ -191,8 +188,8 @@ final class AppModel {
 
     // MARK: Session
 
-    var hasKey: Bool { !apiKey.trimmingCharacters(in: .whitespaces).isEmpty }
-    var isListening: Bool { [.live, .connecting, .reconnecting, .standby].contains(status) }
+    var hasKey: Bool { engine.hasKey }
+    var isListening: Bool { engine.isListening }
 
     var sessionConfig: SessionConfig {
         SessionConfig(mode: mode, source: source == "auto" ? nil : source, target: target,
@@ -200,102 +197,15 @@ final class AppModel {
     }
 
     func toggleListening() {
-        if isListening { pause() } else { start() }
+        engine.toggle()
     }
 
     func start() {
-        guard hasKey else {
-            show(tr("Add your Soniox API key in Settings first."))
-            return
-        }
-        idleDisconnect?.cancel()
-        quiet.reset()
-        preroll.removeAll()
-        retriedRegion = false
-        if !client.isOpen {
-            status = .connecting
-            connectStream()
-        } else {
-            status = .live
-        }
-        if startedAt == nil { startedAt = .now }
-        transcript.markStarted()
-        Task {
-            do {
-                try await audio.start(audioSource, microphone: microphone, feedFile: feedFile)
-            } catch {
-                client.disconnect()
-                status = .error(error.localizedDescription)
-            }
-        }
+        engine.start()
     }
 
     func pause() {
-        audio.stop()
-        level = 0
-        guard client.isOpen else {
-            status = .idle
-            return
-        }
-        client.send(audio: AudioPipeline.silence(milliseconds: 300))
-        client.finalize()
-        status = .paused
-        disconnectSoon()
-    }
-
-    /// Soniox bills while a stream is open, so a pause keeps it only long enough for a quick resume.
-    private func disconnectSoon() {
-        idleDisconnect?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, [.paused, .standby].contains(self.status) else { return }
-            self.client.disconnect()
-        }
-        idleDisconnect = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: work)
-    }
-
-    private func heard(_ data: Data, level: Float) {
-        self.level = level
-        if findingRegion {
-            // Held while the key's region is looked up, then sent, like waking from standby.
-            preroll.append(data)
-            if preroll.count > 50 { preroll.removeFirst() }
-            return
-        }
-        guard pausesWhenQuiet else {
-            client.send(audio: data)
-            return
-        }
-        if status == .standby {
-            preroll.append(data)
-            if preroll.count > 20 { preroll.removeFirst() }
-            if quiet.wake(level: level) { wake() }
-            return
-        }
-        client.send(audio: data)
-        if status == .live, quiet.listen(level: level) { standBy() }
-    }
-
-    private func standBy() {
-        AudioLog.write("quiet for \(quiet.sleepAfter / 10) s: standby")
-        client.finalize()
-        status = .standby
-        quiet.reset()
-        disconnectSoon()
-    }
-
-    private func wake() {
-        AudioLog.write("sound again: resuming")
-        idleDisconnect?.cancel()
-        quiet.reset()
-        if client.isOpen {
-            status = .live
-        } else {
-            status = .connecting
-            connectStream()
-        }
-        preroll.forEach { client.send(audio: $0) }
-        preroll.removeAll()
+        engine.pause()
     }
 
     /// Saves the current session and opens a fresh one.
@@ -321,14 +231,8 @@ final class AppModel {
 
     /// Stops listening and closes the stream. Starting again continues the same session.
     func endSession() {
-        audio.stop()
-        client.disconnect()
-        idleDisconnect?.cancel()
-        level = 0
-        status = .idle
-        startedAt = nil
+        engine.stop()
         renaming = nil
-        transcript.clearProvisional()
         store.save(transcript)
     }
 
@@ -373,160 +277,15 @@ final class AppModel {
         show(tr("Copied transcript"))
     }
 
-    private func handle(_ event: SonioxClient.Event) {
-        switch event {
-        case .connected:
-            transcript.beginStream()
-            if status == .connecting || status == .reconnecting { status = .live }
-        case .response(let response, let baseMs):
-            if response.tokens.contains(where: { !$0.isMarker }) { quiet.heardSpeech() }
-            transcript.ingest(response, baseMs: baseMs)
-        case .reconnecting:
-            if ![.paused, .standby].contains(status) { status = .reconnecting }
-        case .failed(let error):
-            fail(error)
-        }
-    }
+    // MARK: Key
 
-    /// Events from three-way mode's extra streams, which only add translations.
-    private func handleTranslation(_ event: SonioxClient.Event, lane: Int) {
-        switch event {
-        case .response(let response, let baseMs):
-            transcript.ingestTranslation(response, lane: lane, baseMs: baseMs)
-        case .failed(let error):
-            fail(error)
-        case .connected, .reconnecting:
-            break
-        }
-    }
-
-    private func fail(_ error: SonioxClient.SonioxError) {
-        if error == .invalidKey {
-            // Every stream reports the same rejection; the first one decides.
-            if findingRegion { return }
-            if !retriedRegion {
-                retryInKeysRegion()
-                return
-            }
-        }
-        audio.stop()
-        client.disconnect()
-        level = 0
-        status = .error(Self.message(for: error))
-    }
-
-    private func streamSettingsChanged() {
-        guard client.isOpen else { return }
-        let resume = isListening
-        client.disconnect()
-        transcript.clearProvisional()
-        // Standby wakes into a fresh stream with the new settings.
-        if status == .standby { return }
-        if resume {
-            status = .connecting
-            connectStream()
-        } else {
-            status = .idle
-        }
-    }
-
-    // MARK: Key and region
-
-    enum KeyState: Equatable {
-        case idle, checking, invalid, unreachable
-    }
-
-    private(set) var keyState: KeyState = .idle
-    @ObservationIgnored private var keyCheck: Task<Void, Never>?
-    /// The key `keyCheck` already covers, so saving a verified key doesn't check it again.
-    @ObservationIgnored private var checkedKey: String?
-    @ObservationIgnored private var findingRegion = false
-    @ObservationIgnored private var retriedRegion = false
-
-    private var trimmedKey: String { apiKey.trimmingCharacters(in: .whitespaces) }
-
-    /// Checks the key in every region and keeps the one that accepts it.
-    private func checkKey(after delay: Duration) {
-        let key = trimmedKey
-        guard key != checkedKey else { return }
-        keyCheck?.cancel()
-        guard !key.isEmpty else {
-            keyState = .idle
-            keyCheck = nil
-            return
-        }
-        keyState = .checking
-        keyCheck = Task {
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            let result = await KeyCheck.run(key)
-            guard !Task.isCancelled else { return }
-            apply(result, for: key)
-            keyCheck = nil
-        }
-    }
-
-    private func apply(_ result: KeyCheck.Result, for key: String) {
-        checkedKey = key
-        retriedRegion = false
-        AudioLog.write("key check: \(result)")
-        switch result {
-        case .region(let found):
-            region = found
-            keyState = .idle
-        case .invalid:
-            keyState = .invalid
-        case .unreachable:
-            keyState = .unreachable
-        }
-    }
+    var keyState: KeyState { engine.keyState }
 
     /// The first-run key field: keeps the key only if Soniox accepts it somewhere.
     func submitKey(_ key: String) async -> KeyCheck.Result {
-        keyCheck?.cancel()
-        keyState = .checking
-        let result = await KeyCheck.run(key)
-        apply(result, for: key)
-        if result != .invalid { apiKey = key }
+        let result = await engine.submitKey(key)
+        if result != .invalid { SecretStore.save(key) }
         return result
-    }
-
-    /// Opens the streams, after a key check in flight has settled the region.
-    private func connectStream() {
-        guard let pending = keyCheck else {
-            client.connect(apiKey: trimmedKey, region: region, config: sessionConfig)
-            return
-        }
-        Task {
-            await pending.value
-            guard status == .connecting else { return }
-            client.connect(apiKey: trimmedKey, region: region, config: sessionConfig)
-        }
-    }
-
-    /// A rejected key may belong to another region: look it up once and reconnect there.
-    private func retryInKeysRegion() {
-        findingRegion = true
-        retriedRegion = true
-        client.disconnect()
-        status = .connecting
-        let key = trimmedKey
-        preroll.removeAll()
-        Task {
-            let result = await KeyCheck.run(key)
-            findingRegion = false
-            guard status == .connecting else { return }
-            if case .region(let found) = result, found != region {
-                AudioLog.write("key belongs to region \(found.rawValue): reconnecting")
-                apply(result, for: key)
-                connectStream()
-                preroll.forEach { client.send(audio: $0) }
-                preroll.removeAll()
-                return
-            }
-            if result == .invalid { keyState = .invalid }
-            fail(result == .unreachable ? .network(tr("Couldn’t reach Soniox.")) : .invalidKey)
-        }
     }
 
     private func audioSourceChanged() {
@@ -535,18 +294,8 @@ final class AppModel {
             do {
                 try await audio.start(audioSource, microphone: microphone, feedFile: feedFile)
             } catch {
-                status = .error(error.localizedDescription)
+                engine.captureFailed(error)
             }
-        }
-    }
-
-    private static func message(for error: SonioxClient.SonioxError) -> String {
-        switch error {
-        case .invalidKey: tr("Soniox doesn’t recognize this API key. Check it in Settings.")
-        case .noCredits: tr("Your Soniox account is out of credits.")
-        case .rateLimited: tr("Soniox is rate limiting this key. Try again in a moment.")
-        case .config(let m): String(format: tr("Soniox didn’t accept the settings: %@"), m)
-        case .network(let m): String(format: tr("Connection lost: %@"), m)
         }
     }
 

@@ -1,5 +1,6 @@
 import LukaCore
 import SwiftUI
+import LukaKit
 
 /// An ordinary window of large captions, for sharing in a video call.
 /// The caption strip is a floating panel that call apps don't offer as a shareable window.

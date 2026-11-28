@@ -2,8 +2,8 @@ import Foundation
 import LukaCore
 
 @MainActor
-final class SonioxClient {
-    enum Event {
+public final class SonioxClient {
+    public enum Event {
         case connected
         /// `baseMs` is where this stream's audio began on the shared audio clock.
         case response(SonioxResponse, baseMs: Int)
@@ -12,17 +12,17 @@ final class SonioxClient {
         case reconnecting(attempt: Int)
     }
 
-    enum SonioxError: Error, Equatable {
+    public enum SonioxError: Error, Equatable, Sendable {
         case invalidKey, noCredits, rateLimited, config(String), network(String)
     }
 
     private static let maxReconnects = 5
 
-    var onEvent: (Event) -> Void = { _ in }
-    var carryover: () -> String? = { nil }
+    public var onEvent: (Event) -> Void = { _ in }
+    public var carryover: () -> String? = { nil }
     /// Milliseconds of audio sent so far, shared by every stream so their token times line up.
-    var clock: () -> Int = { 0 }
-    let lane: Int
+    public var clock: () -> Int = { 0 }
+    public let lane: Int
 
     private var baseMs = 0
 
@@ -35,13 +35,13 @@ final class SonioxClient {
     private var lastAudio = Date.distantPast
     private var keepalive: Timer?
 
-    var isOpen: Bool { task != nil }
+    public var isOpen: Bool { task != nil }
 
-    init(lane: Int = 0) {
+    public init(lane: Int = 0) {
         self.lane = lane
     }
 
-    func connect(apiKey: String, region: SonioxRegion, config: SessionConfig) {
+    public func connect(apiKey: String, region: SonioxRegion, config: SessionConfig) {
         self.apiKey = apiKey
         endpoint = region.websocketURL
         self.config = config
@@ -127,14 +127,14 @@ final class SonioxClient {
         onEvent(.failed(error))
     }
 
-    func send(audio: Data) {
+    public func send(audio: Data) {
         guard let task else { return }
         lastAudio = .now
         task.send(.data(audio)) { _ in }
     }
 
     /// Flush pending words as final without ending the stream.
-    func finalize() {
+    public func finalize() {
         task?.send(.string(#"{"type":"finalize"}"#)) { _ in }
     }
 
@@ -143,7 +143,7 @@ final class SonioxClient {
         task.send(.string(#"{"type":"keepalive"}"#)) { _ in }
     }
 
-    func disconnect() {
+    public func disconnect() {
         config = nil
         if let task {
             task.send(.string("")) { _ in }
@@ -167,18 +167,18 @@ final class SonioxClient {
 /// The Soniox streams one session needs: one normally, one per language in three-way mode.
 /// Every stream hears the same audio; lane 0 carries the transcript.
 @MainActor
-final class SonioxStreams {
+public final class SonioxStreams {
     private static let maxLanes = 3
     private let clients: [SonioxClient]
     private var active = 1
     private var sentMs = 0
 
-    var onEvent: (_ lane: Int, SonioxClient.Event) -> Void = { _, _ in }
-    var carryover: () -> String? = { nil } {
+    public var onEvent: (_ lane: Int, SonioxClient.Event) -> Void = { _, _ in }
+    public var carryover: () -> String? = { nil } {
         didSet { clients.forEach { $0.carryover = carryover } }
     }
 
-    init() {
+    public init() {
         clients = (0..<Self.maxLanes).map { SonioxClient(lane: $0) }
         for client in clients {
             client.onEvent = { [weak self] in self?.onEvent(client.lane, $0) }
@@ -186,25 +186,25 @@ final class SonioxStreams {
         }
     }
 
-    var isOpen: Bool { clients[0].isOpen }
+    public var isOpen: Bool { clients[0].isOpen }
 
-    func connect(apiKey: String, region: SonioxRegion, config: SessionConfig) {
+    public func connect(apiKey: String, region: SonioxRegion, config: SessionConfig) {
         disconnect()
         active = min(config.lanes, Self.maxLanes)
         for client in clients.prefix(active) { client.connect(apiKey: apiKey, region: region, config: config) }
     }
 
-    func send(audio: Data) {
+    public func send(audio: Data) {
         // The clock runs whether or not a stream is open, so a stream that reconnects stays aligned.
         sentMs += audio.count / 32
         for client in clients.prefix(active) { client.send(audio: audio) }
     }
 
-    func finalize() {
+    public func finalize() {
         for client in clients.prefix(active) { client.finalize() }
     }
 
-    func disconnect() {
+    public func disconnect() {
         for client in clients where client.isOpen { client.disconnect() }
     }
 }

@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import LukaCore
 import SwiftUI
+import LukaKit
 
 @main
 struct LukaApp: App {

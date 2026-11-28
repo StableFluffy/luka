@@ -4,24 +4,25 @@ import LukaCore
 /// Sessions live as one JSON file each in Application Support/Luka/Sessions.
 @MainActor
 @Observable
-final class SessionStore {
-    struct Summary: Identifiable, Equatable {
-        let id: UUID
-        var title: String
-        let createdAt: Date
-        var updatedAt: Date
-        var preview: String
+public final class SessionStore {
+    public struct Summary: Identifiable, Equatable {
+        public let id: UUID
+        public var title: String
+        public let createdAt: Date
+        public var updatedAt: Date
+        public var preview: String
     }
 
-    private(set) var summaries: [Summary] = []
+    public private(set) var summaries: [Summary] = []
     @ObservationIgnored private var cache: [UUID: Transcript] = [:]
     @ObservationIgnored private var savedRevision: [UUID: Int] = [:]
     /// Deleted sessions stay out for good, even if a closing view asks to save them afterwards.
     @ObservationIgnored private var deleted: Set<UUID> = []
     @ObservationIgnored private let directory: URL
 
-    init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    /// `base` holds the Luka folder; Application Support by default. `--sessions-dir` overrides both.
+    public init(base: URL? = nil) {
+        let base = base ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "--sessions-dir"), args.indices.contains(i + 1) {
             directory = URL(fileURLWithPath: args[i + 1], isDirectory: true)
@@ -39,7 +40,7 @@ final class SessionStore {
         summaries.sort { $0.createdAt > $1.createdAt }
     }
 
-    func transcript(_ id: UUID) -> Transcript? {
+    public func transcript(_ id: UUID) -> Transcript? {
         if let cached = cache[id] { return cached }
         guard let data = try? Data(contentsOf: url(id)),
               let snapshot = try? JSONDecoder().decode(TranscriptSnapshot.self, from: data) else { return nil }
@@ -49,13 +50,13 @@ final class SessionStore {
         return transcript
     }
 
-    func track(_ transcript: Transcript) {
+    public func track(_ transcript: Transcript) {
         guard !deleted.contains(transcript.id) else { return }
         cache[transcript.id] = transcript
     }
 
     /// Writes the session if it changed. Sessions with nothing said are never written.
-    func save(_ transcript: Transcript) {
+    public func save(_ transcript: Transcript) {
         guard !deleted.contains(transcript.id) else { return }
         cache[transcript.id] = transcript
         guard !transcript.lines.isEmpty, savedRevision[transcript.id] != transcript.revision else { return }
@@ -72,7 +73,7 @@ final class SessionStore {
         }
     }
 
-    func delete(_ id: UUID) {
+    public func delete(_ id: UUID) {
         deleted.insert(id)
         try? FileManager.default.removeItem(at: url(id))
         cache[id] = nil

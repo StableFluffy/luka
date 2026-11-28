@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import IOKit
+import LukaKit
 
 /// Keeps the API key AES-GCM encrypted in Application Support, without the Keychain.
 /// The key is derived from a random per-install salt and this Mac's hardware UUID,

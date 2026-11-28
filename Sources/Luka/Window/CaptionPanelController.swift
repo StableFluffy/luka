@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import LukaKit
 
 final class CaptionPanel: NSPanel {
     override var canBecomeKey: Bool { true }

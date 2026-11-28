@@ -1,6 +1,7 @@
 import CoreAudio
 import Foundation
 import Observation
+import LukaKit
 
 /// A Core Audio device that can record.
 struct InputDevice: Hashable, Identifiable, Sendable {
