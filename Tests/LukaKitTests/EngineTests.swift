@@ -195,6 +195,82 @@ import Testing
         #expect(engine.apiKey == "valid-key")
         #expect(engine.keyState == .idle)
     }
+
+    @Test func removingKeyDuringInFlightSubmitDoesNotResurrectKey() async {
+        let engine = ListeningEngine(apiKey: "old-key", region: .us, pausesWhenQuiet: true)
+        let (stream, continuation) = AsyncStream<KeyCheck.Result>.makeStream()
+        engine.verifyKey = { _ in
+            for await result in stream { return result }
+            return .invalid
+        }
+
+        let submitTask = Task { await engine.submitKey("new-valid") }
+        await Task.yield()
+
+        // Simulate removeAPIKey() while the network check is in flight.
+        engine.apiKey = ""
+        #expect(!engine.hasKey)
+        #expect(engine.keyState == .idle)
+
+        continuation.yield(.region(.eu))
+        continuation.finish()
+        _ = await submitTask.value
+
+        #expect(engine.apiKey.isEmpty)
+        #expect(!engine.hasKey)
+        #expect(engine.region == .us)
+        #expect(engine.keyState == .idle)
+    }
+
+    @Test func supersededSubmitKeyDoesNotOverwriteNewerKey() async {
+        let engine = ListeningEngine(apiKey: "old-key", region: .us, pausesWhenQuiet: true)
+        let (stream, continuation) = AsyncStream<KeyCheck.Result>.makeStream()
+        engine.verifyKey = { key in
+            if key == "first-key" {
+                for await result in stream { return result }
+                return .invalid
+            }
+            return .region(.jp)
+        }
+
+        let firstTask = Task { await engine.submitKey("first-key") }
+        await Task.yield()
+
+        let secondResult = await engine.submitKey("second-key")
+        #expect(secondResult == .region(.jp))
+        #expect(engine.apiKey == "second-key")
+        #expect(engine.region == .jp)
+
+        continuation.yield(.region(.eu))
+        continuation.finish()
+        _ = await firstTask.value
+
+        #expect(engine.apiKey == "second-key")
+        #expect(engine.region == .jp)
+        #expect(engine.keyState == .idle)
+    }
+}
+
+@MainActor
+@Suite struct CaptionLayoutTests {
+    @Test func lastVisibleBlockMatchesRenderedLastRowSpeaker() {
+        let speakerA = SpeakerID(epoch: 0, label: "1")
+        let speakerB = SpeakerID(epoch: 0, label: "2")
+        let blocks = [
+            CaptionBlock(id: 0, speaker: speakerA, solid: "Hello there", faint: "", original: "Hello there", originalFaint: "", translated: false),
+            CaptionBlock(id: 1, speaker: speakerB, solid: "", faint: "", original: "", originalFaint: "", translated: true),
+        ]
+        let metrics = CaptionMetrics(fontSize: 28)
+        let rows = CaptionLayout.rows(blocks, width: 320, metrics: metrics, dual: false, budget: 300, originalBelow: true) { $0 == $1 }
+        let lastVisible = blocks.last { $0.hasVisibleText(dual: false) }
+        #expect(lastVisible?.speaker == speakerA)
+        #expect(rows.last?.speaker == speakerA)
+
+        // When a translated block only has original text, it is hidden in single-language mode but visible in dual mode.
+        let untranslatedOnly = CaptionBlock(id: 2, speaker: speakerB, solid: "", faint: "", original: "Original", originalFaint: "", translated: true)
+        #expect(!untranslatedOnly.hasVisibleText(dual: false))
+        #expect(untranslatedOnly.hasVisibleText(dual: true))
+    }
 }
 
 @MainActor
@@ -227,7 +303,12 @@ import Testing
         let reloaded = SessionStore(base: dir)
         let loaded = try #require(reloaded.transcript(session.id))
         #expect(loaded.lines.isEmpty)
+        #expect(loaded.hasStarted)
         #expect(reloaded.isSaved(session.id))
+
+        let originalCreatedAt = loaded.createdAt
+        loaded.markStarted(at: originalCreatedAt.addingTimeInterval(3600))
+        #expect(loaded.createdAt == originalCreatedAt)
 
         reloaded.delete(session.id)
         #expect(!reloaded.isSaved(session.id))

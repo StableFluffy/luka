@@ -28,10 +28,11 @@ struct CaptionsScreen: View {
             let dual = model.captionShowsOriginal || language != nil
             let hasError: Bool = if case .error = model.status { true } else { false }
             let blocks = CaptionLayout.blocks(from: transcript, dual: dual, language: language, limit: 24)
-            let hasSpeakerBadge = narrow && !names.isEmpty && blocks.last?.speaker != nil
+            let lastVisible = blocks.last { $0.hasVisibleText(dual: dual) }
+            let hasSpeakerBadge = narrow && !names.isEmpty && lastVisible?.speaker != nil
             let topReserve: CGFloat = (showsControls ? 64 : 12)
                 + (hasSpeakerBadge || (!showsControls && model.status != .idle) ? 32 : 0)
-                + (hasError && !blocks.isEmpty ? 56 : 0)
+                + (hasError && lastVisible != nil ? 64 : 0)
             let rows = CaptionLayout.rows(
                 blocks,
                 width: textWidth, metrics: metrics, dual: dual,
@@ -245,26 +246,30 @@ struct CaptionsScreen: View {
 
     @ViewBuilder
     private func statusOverlay(narrow: Bool, currentSpeaker: SpeakerID?) -> some View {
-        HStack(spacing: 8) {
-            if !showsControls, model.status != .idle {
-                Circle()
-                    .fill(model.status.dotColor)
-                    .frame(width: 7, height: 7)
-                    .opacity(model.status == .live ? Double(0.55 + 0.45 * model.level) : 0.85)
-            }
-            if narrow, let speaker = currentSpeaker {
-                HStack(spacing: 5) {
+        let showsDot = !showsControls && model.status != .idle
+        let speaker = narrow ? currentSpeaker : nil
+        if showsDot || speaker != nil {
+            HStack(spacing: 8) {
+                if showsDot {
                     Circle()
-                        .fill(model.speakerColor(speaker))
-                        .frame(width: 6, height: 6)
-                    Text(model.speakerName(speaker))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(model.speakerColor(speaker))
-                        .lineLimit(1)
+                        .fill(model.status.dotColor)
+                        .frame(width: 7, height: 7)
+                        .opacity(model.status == .live ? Double(0.55 + 0.45 * model.level) : 0.85)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color(white: 0.14), in: .capsule)
+                if let speaker {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(model.speakerColor(speaker))
+                            .frame(width: 6, height: 6)
+                        Text(model.speakerName(speaker))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(model.speakerColor(speaker))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color(white: 0.14), in: .capsule)
+                }
             }
         }
     }
@@ -274,8 +279,7 @@ struct CaptionsScreen: View {
     }
 
     private var controls: some View {
-        @Bindable var model = model
-        return HStack(spacing: 2) {
+        HStack(spacing: 2) {
             Button { dismiss() } label: {
                 Image(systemName: "xmark").frame(width: 36, height: 36).contentShape(.circle)
             }
@@ -308,7 +312,10 @@ struct CaptionsScreen: View {
 
             if model.languages.mode == .threeWay {
                 Menu {
-                    Picker(tr("Three-way translation"), selection: $model.captionLanguage) {
+                    Picker(tr("Three-way translation"), selection: Binding(
+                        get: { model.captionLanguageFilter ?? "" },
+                        set: { model.captionLanguage = $0 }
+                    )) {
                         Text(tr("All")).tag("")
                         let codes = model.languages.sessionConfig.threeWayLanguages
                         ForEach(codes, id: \.self) {

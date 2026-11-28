@@ -292,7 +292,7 @@ final class PhoneModel {
     func submitKey(_ key: String) async -> KeyCheck.Result {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let result = await engine.submitKey(trimmed)
-        if result != .invalid {
+        if result != .invalid, engine.apiKey == trimmed {
             Keychain.save(trimmed)
             engine.clearError()
         }

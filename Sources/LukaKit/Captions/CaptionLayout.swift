@@ -27,6 +27,14 @@ public struct CaptionBlock: Equatable, Sendable {
     public let original: String
     public let originalFaint: String
     public let translated: Bool
+
+    /// Whether this block produces at least one non-empty paragraph under the given `dual` setting.
+    public func hasVisibleText(dual: Bool) -> Bool {
+        if dual && translated {
+            return !solid.isEmpty || !original.isEmpty || !originalFaint.isEmpty
+        }
+        return !solid.isEmpty || !faint.isEmpty
+    }
 }
 
 public struct CaptionMetrics: Equatable, Sendable {

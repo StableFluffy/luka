@@ -27,10 +27,10 @@ public enum Languages {
     public static func matches(_ code: String, query: String, in locale: Locale) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return true }
-        return name(code, in: locale).localizedCaseInsensitiveContains(q)
-            || name(code, in: english).localizedCaseInsensitiveContains(q)
-            || name(code, in: Locale(identifier: code)).localizedCaseInsensitiveContains(q)
-            || code.localizedCaseInsensitiveContains(q)
+        return name(code, in: locale).localizedStandardContains(q)
+            || name(code, in: english).localizedStandardContains(q)
+            || name(code, in: Locale(identifier: code)).localizedStandardContains(q)
+            || code.localizedStandardContains(q)
     }
 
     /// Pinned languages first, the rest alphabetically in the display locale.

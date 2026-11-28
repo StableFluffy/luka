@@ -32,7 +32,12 @@ public final class ListeningEngine {
     public var transcript: Transcript
 
     public var apiKey: String {
-        didSet { if apiKey != oldValue { checkKey(after: .milliseconds(600)) } }
+        didSet {
+            if apiKey != oldValue {
+                keyGeneration += 1
+                checkKey(after: .milliseconds(600))
+            }
+        }
     }
     /// Where the key's Soniox project lives. Found from the key, never chosen.
     public private(set) var region: SonioxRegion {
@@ -292,6 +297,8 @@ public final class ListeningEngine {
     @ObservationIgnored private var keyCheck: Task<Void, Never>?
     /// The key `keyCheck` already covers, so saving a verified key doesn't check it again.
     @ObservationIgnored private var checkedKey: String?
+    /// Invalidates in-flight `submitKey` calls if `apiKey` changes or a newer submission starts.
+    @ObservationIgnored private var keyGeneration = 0
     @ObservationIgnored private var findingRegion = false
     @ObservationIgnored private var retriedRegion = false
     /// Verifies a key against Soniox; overridable in tests.
@@ -341,7 +348,10 @@ public final class ListeningEngine {
     public func submitKey(_ key: String) async -> KeyCheck.Result {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .invalid }
+        keyGeneration += 1
+        let gen = keyGeneration
         let result = await verifyKey(trimmed)
+        guard gen == keyGeneration else { return result }
         if result == .invalid {
             if trimmed == trimmedKey {
                 keyCheck?.cancel()
@@ -383,7 +393,7 @@ public final class ListeningEngine {
         Task {
             let result = await verifyKey(key)
             findingRegion = false
-            guard status == .connecting else { return }
+            guard status == .connecting, key == trimmedKey else { return }
             if case .region(let found) = result, found != region {
                 AudioLog.write("key belongs to region \(found.rawValue): reconnecting")
                 apply(result, for: key)

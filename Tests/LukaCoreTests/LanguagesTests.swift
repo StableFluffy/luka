@@ -28,4 +28,21 @@ import Testing
         #expect(Languages.matches("ko", query: "", in: en))
         #expect(Languages.matches("ko", query: "   \n ", in: en))
     }
+
+    @Test func matchesDiacriticInsensitiveNativeNames() {
+        let ko = Locale(identifier: "ko")
+        #expect(Languages.matches("fr", query: "francais", in: ko))
+        #expect(Languages.matches("es", query: "espanol", in: ko))
+        #expect(Languages.matches("vi", query: "tieng viet", in: ko))
+        #expect(Languages.matches("ca", query: "catala", in: ko))
+    }
+
+    @Test func everySupportedLanguageMatchesItsCodeAndEnglishName() {
+        let ko = Locale(identifier: "ko")
+        let en = Locale(identifier: "en")
+        for code in Languages.all {
+            #expect(Languages.matches(code, query: code, in: ko), "code \(code) should match itself")
+            #expect(Languages.matches(code, query: Languages.name(code, in: en), in: ko), "code \(code) should match English name")
+        }
+    }
 }

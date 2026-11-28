@@ -227,10 +227,10 @@ private struct LanguagePickerList: View {
         let rest = Array(all.dropFirst(Languages.pinned.count))
         let matches = q.isEmpty ? [] : all.filter { Languages.matches($0, query: q, in: locale) }
         let autoMatches = !q.isEmpty && allowsAuto && (
-            tr("Detect automatically").localizedCaseInsensitiveContains(q)
-                || tr("Auto").localizedCaseInsensitiveContains(q)
-                || "Detect automatically".localizedCaseInsensitiveContains(q)
-                || "Auto".localizedCaseInsensitiveContains(q)
+            tr("Detect automatically").localizedStandardContains(q)
+                || tr("Auto").localizedStandardContains(q)
+                || "Detect automatically".localizedStandardContains(q)
+                || "Auto".localizedStandardContains(q)
         )
 
         List {
@@ -261,7 +261,7 @@ private struct LanguagePickerList: View {
         }
         .overlay {
             if !q.isEmpty, !autoMatches, matches.isEmpty {
-                ContentUnavailableView.search(text: query)
+                ContentUnavailableView.search(text: q)
             }
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: tr("Search languages"))

@@ -77,6 +77,7 @@ struct SettingsScreen: View {
                         Button(tr("Remove API Key"), role: .destructive) {
                             confirmingRemoveKey = true
                         }
+                        .disabled(savingKey)
                         .confirmationDialog(tr("Remove API key?"), isPresented: $confirmingRemoveKey, titleVisibility: .visible) {
                             Button(tr("Remove"), role: .destructive) {
                                 model.removeAPIKey()
@@ -162,11 +163,13 @@ struct SettingsScreen: View {
             savingKey = false
             switch result {
             case .region:
+                guard model.apiKey == candidate else { return }
                 draftKey = candidate
                 model.show(tr("API key updated"))
             case .invalid:
                 keyProblem = tr("Soniox doesn’t recognize this key.")
             case .unreachable:
+                guard model.apiKey == candidate else { return }
                 draftKey = candidate
                 model.show(tr("Offline — key wasn’t verified yet."))
             }
