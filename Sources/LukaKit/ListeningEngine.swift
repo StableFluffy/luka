@@ -294,6 +294,8 @@ public final class ListeningEngine {
     @ObservationIgnored private var checkedKey: String?
     @ObservationIgnored private var findingRegion = false
     @ObservationIgnored private var retriedRegion = false
+    /// Verifies a key against Soniox; overridable in tests.
+    @ObservationIgnored var verifyKey: @Sendable (String) async -> KeyCheck.Result = KeyCheck.run
 
     private var trimmedKey: String { apiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -303,6 +305,7 @@ public final class ListeningEngine {
         guard key != checkedKey else { return }
         keyCheck?.cancel()
         guard !key.isEmpty else {
+            checkedKey = nil
             keyState = .idle
             keyCheck = nil
             return
@@ -311,7 +314,7 @@ public final class ListeningEngine {
         keyCheck = Task {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            let result = await KeyCheck.run(key)
+            let result = await verifyKey(key)
             guard !Task.isCancelled else { return }
             apply(result, for: key)
             keyCheck = nil
@@ -333,14 +336,26 @@ public final class ListeningEngine {
         }
     }
 
-    /// The first-run key field: keeps the key only if Soniox accepts it somewhere.
+    /// Checks a candidate key and keeps it unless Soniox rejects it.
+    /// A rejected replacement leaves an existing saved key and its state untouched.
     public func submitKey(_ key: String) async -> KeyCheck.Result {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .invalid }
+        let result = await verifyKey(trimmed)
+        if result == .invalid {
+            if trimmed == trimmedKey {
+                keyCheck?.cancel()
+                keyCheck = nil
+                apply(result, for: trimmed)
+            } else {
+                AudioLog.write("key check: \(result)")
+            }
+            return result
+        }
         keyCheck?.cancel()
-        keyState = .checking
-        let result = await KeyCheck.run(trimmed)
+        keyCheck = nil
         apply(result, for: trimmed)
-        if result != .invalid { apiKey = trimmed }
+        apiKey = trimmed
         return result
     }
 
@@ -366,7 +381,7 @@ public final class ListeningEngine {
         let key = trimmedKey
         preroll.removeAll()
         Task {
-            let result = await KeyCheck.run(key)
+            let result = await verifyKey(key)
             findingRegion = false
             guard status == .connecting else { return }
             if case .region(let found) = result, found != region {

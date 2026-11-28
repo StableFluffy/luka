@@ -126,6 +126,75 @@ import Testing
         engine.clearError()
         #expect(engine.status == .idle)
     }
+
+    @Test func invalidReplacementKeyPreservesSavedKeyAndState() async {
+        let engine = ListeningEngine(apiKey: "valid-key", region: .us, pausesWhenQuiet: true)
+        engine.verifyKey = { key in
+            switch key {
+            case "valid-key": .region(.jp)
+            case "new-valid": .region(.eu)
+            default: .invalid
+            }
+        }
+
+        // Verify the initial key so region and checkedKey are established.
+        let initial = await engine.submitKey("valid-key")
+        #expect(initial == .region(.jp))
+        #expect(engine.region == .jp)
+        #expect(engine.keyState == .idle)
+
+        // Submitting an invalid replacement must keep the saved key, its region, and its healthy keyState.
+        let rejected = await engine.submitKey("  bad-key\n")
+        #expect(rejected == .invalid)
+        #expect(engine.apiKey == "valid-key")
+        #expect(engine.hasKey)
+        #expect(engine.region == .jp)
+        #expect(engine.keyState == .idle)
+
+        // Setting the rejected key directly afterwards must still trigger a check (proving checkedKey wasn't polluted).
+        engine.apiKey = "bad-key"
+        #expect(engine.keyState == .checking)
+
+        // Submitting a valid replacement cancels the pending check and updates key, region, and state.
+        let updated = await engine.submitKey("new-valid")
+        #expect(updated == .region(.eu))
+        #expect(engine.apiKey == "new-valid")
+        #expect(engine.region == .eu)
+        #expect(engine.keyState == .idle)
+    }
+
+    @Test func invalidKeyDuringFirstRunLeavesKeyStateIdle() async {
+        let engine = ListeningEngine(apiKey: "", region: .us, pausesWhenQuiet: true)
+        engine.verifyKey = { _ in .invalid }
+
+        let result = await engine.submitKey("bad-key")
+        #expect(result == .invalid)
+        #expect(!engine.hasKey)
+        #expect(engine.keyState == .idle)
+    }
+
+    @Test func resubmittingRevokedCurrentKeyMarksKeyInvalid() async {
+        let engine = ListeningEngine(apiKey: "revoked-key", region: .us, pausesWhenQuiet: true)
+        engine.verifyKey = { _ in .invalid }
+
+        let result = await engine.submitKey("revoked-key")
+        #expect(result == .invalid)
+        #expect(engine.apiKey == "revoked-key")
+        #expect(engine.keyState == .invalid)
+    }
+
+    @Test func emptySubmittedKeyIsRejectedWithoutNetworkCheck() async {
+        let engine = ListeningEngine(apiKey: "valid-key", region: .us, pausesWhenQuiet: true)
+        engine.verifyKey = { _ in
+            Issue.record("verifyKey should not be called for empty input")
+            return .unreachable
+        }
+
+        let result = await engine.submitKey(" \n\t ")
+        #expect(result == .invalid)
+        #expect(engine.apiKey == "valid-key")
+        #expect(engine.keyState == .idle)
+    }
 }
 
 @MainActor
@@ -138,22 +207,30 @@ import Testing
         let empty = Transcript()
         store.save(empty)
         #expect(store.summaries.isEmpty)
+        #expect(!store.isSaved(empty.id))
 
         let session = Transcript()
+        #expect(!store.isSaved(session.id))
         session.ingest(SonioxResponse(tokens: [SonioxToken(text: "Hello", isFinal: true)]))
         store.save(session)
         #expect(store.summaries.count == 1)
         #expect(store.summaries[0].preview == "Hello")
+        #expect(store.isSaved(session.id))
 
         let id = try #require(session.lines.first?.id)
         session.delete(line: id)
         store.save(session)
         #expect(store.summaries.count == 1)
         #expect(store.summaries[0].preview.isEmpty)
+        #expect(store.isSaved(session.id))
 
         let reloaded = SessionStore(base: dir)
         let loaded = try #require(reloaded.transcript(session.id))
         #expect(loaded.lines.isEmpty)
+        #expect(reloaded.isSaved(session.id))
+
+        reloaded.delete(session.id)
+        #expect(!reloaded.isSaved(session.id))
     }
 }
 
