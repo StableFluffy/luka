@@ -40,11 +40,6 @@ struct SessionScreen: View {
                 }
                 Button(tr("Cancel"), role: .cancel) {}
             }
-            .confirmationDialog(tr("Delete this session?"), isPresented: $confirmingDelete, titleVisibility: .visible) {
-                Button(tr("Delete"), role: .destructive) { withAnimation(.smooth) { model.deleteSession(transcript.id) } }
-            } message: {
-                Text(tr("The transcript will be removed from this device."))
-            }
             .onDisappear { if !isLive { model.store.save(transcript) } }
             #if DEBUG
             .onAppear {
@@ -52,6 +47,7 @@ struct SessionScreen: View {
                 switch DebugLaunch.screen {
                 case "captions": showsCaptions = true
                 case "languages": showsLanguages = true
+                case "delete": Task { confirmingDelete = true }
                 default: break
                 }
             }
@@ -96,6 +92,12 @@ struct SessionScreen: View {
                 }
             } label: {
                 Label(tr("More"), systemImage: "ellipsis.circle")
+            }
+            // On the menu button, so on iOS 26 the dialog points at it rather than the middle of the screen.
+            .confirmationDialog(tr("Delete this session?"), isPresented: $confirmingDelete, titleVisibility: .visible) {
+                Button(tr("Delete"), role: .destructive) { withAnimation(.smooth) { model.deleteSession(transcript.id) } }
+            } message: {
+                Text(tr("The transcript will be removed from this device."))
             }
         }
     }

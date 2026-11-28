@@ -6,7 +6,7 @@ import LukaKit
 ///
 ///     --replay <file.jsonl>   Play recorded Soniox responses (the test fixtures) into the live
 ///                             session, one every 150 ms.
-///     --screen <name>         Open a screen at launch: captions, languages, settings, sessions.
+///     --screen <name>         Open a screen at launch: captions, languages, settings, sessions, delete.
 ///     --listen                Start listening through the microphone, as the Listen button does.
 ///
 /// With simctl: `xcrun simctl launch booted <bundle id> --replay /path/two_way.jsonl --screen captions`

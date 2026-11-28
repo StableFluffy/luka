@@ -31,6 +31,16 @@ struct SessionList: View {
                                 }
                                 Button(tr("Delete…"), systemImage: "trash", role: .destructive) { pendingDelete = summary.id }
                             }
+                            // On the row, so on iOS 26 the dialog points at the session being deleted.
+                            .confirmationDialog(tr("Delete this session?"), isPresented: Binding(
+                                get: { pendingDelete == summary.id }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
+                                Button(tr("Delete"), role: .destructive) {
+                                    withAnimation(.smooth) { model.deleteSession(summary.id) }
+                                    pendingDelete = nil
+                                }
+                            } message: {
+                                Text(tr("The transcript will be removed from this device."))
+                            }
                     }
                 }
             }
@@ -47,15 +57,6 @@ struct SessionList: View {
                     Label(tr("New Session"), systemImage: "square.and.pencil")
                 }
             }
-        }
-        .confirmationDialog(tr("Delete this session?"), isPresented: Binding(
-            get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
-            Button(tr("Delete"), role: .destructive) {
-                if let id = pendingDelete { withAnimation(.smooth) { model.deleteSession(id) } }
-                pendingDelete = nil
-            }
-        } message: {
-            Text(tr("The transcript will be removed from this device."))
         }
     }
 }
