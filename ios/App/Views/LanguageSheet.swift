@@ -225,6 +225,13 @@ private struct LanguagePickerList: View {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let pinned = Array(all.prefix(Languages.pinned.count))
         let rest = Array(all.dropFirst(Languages.pinned.count))
+        let matches = q.isEmpty ? [] : all.filter { Languages.matches($0, query: q, in: locale) }
+        let autoMatches = !q.isEmpty && allowsAuto && (
+            tr("Detect automatically").localizedCaseInsensitiveContains(q)
+                || tr("Auto").localizedCaseInsensitiveContains(q)
+                || "Detect automatically".localizedCaseInsensitiveContains(q)
+                || "Auto".localizedCaseInsensitiveContains(q)
+        )
 
         List {
             if q.isEmpty {
@@ -244,17 +251,17 @@ private struct LanguagePickerList: View {
                     }
                 }
             } else {
-                let matches = all.filter { code in
-                    Languages.name(code, in: locale).localizedCaseInsensitiveContains(q)
-                        || code.localizedCaseInsensitiveContains(q)
-                }
-                if allowsAuto, tr("Detect automatically").localizedCaseInsensitiveContains(q)
-                    || tr("Auto").localizedCaseInsensitiveContains(q) {
+                if autoMatches {
                     row(code: "auto", name: tr("Detect automatically"), systemImage: "sparkles")
                 }
                 ForEach(matches, id: \.self) { code in
                     row(code: code, name: Languages.name(code, in: locale))
                 }
+            }
+        }
+        .overlay {
+            if !q.isEmpty, !autoMatches, matches.isEmpty {
+                ContentUnavailableView.search(text: query)
             }
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: tr("Search languages"))

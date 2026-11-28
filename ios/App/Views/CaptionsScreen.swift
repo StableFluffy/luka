@@ -6,8 +6,10 @@ import SwiftUI
 struct CaptionsScreen: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var showsControls = true
     @State private var showsLanguages = false
+    @State private var showsSettings = false
     @State private var hideToken = 0
     @State private var pinchStartSize: Double?
     @State private var pip = CaptionPiP.shared
@@ -25,12 +27,13 @@ struct CaptionsScreen: View {
             let language = model.captionLanguageFilter
             let dual = model.captionShowsOriginal || language != nil
             let hasError: Bool = if case .error = model.status { true } else { false }
-            let hasSpeakerBadge = narrow && !transcript.lines.isEmpty
+            let blocks = CaptionLayout.blocks(from: transcript, dual: dual, language: language, limit: 24)
+            let hasSpeakerBadge = narrow && !names.isEmpty && blocks.last?.speaker != nil
             let topReserve: CGFloat = (showsControls ? 64 : 12)
                 + (hasSpeakerBadge || (!showsControls && model.status != .idle) ? 32 : 0)
-                + (hasError && !transcript.lines.isEmpty ? 56 : 0)
+                + (hasError && !blocks.isEmpty ? 56 : 0)
             let rows = CaptionLayout.rows(
-                CaptionLayout.blocks(from: transcript, dual: dual, language: language, limit: 24),
+                blocks,
                 width: textWidth, metrics: metrics, dual: dual,
                 budget: max(0, geo.size.height - metrics.verticalPadding * 2 - topReserve),
                 originalBelow: true,
@@ -47,20 +50,19 @@ struct CaptionsScreen: View {
                                 .font(.title3.weight(.medium))
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
-                            Button {
-                                model.startListening()
-                                bumpAutoHide()
-                            } label: {
-                                Label(tr("Try Again"), systemImage: "arrow.clockwise")
-                                    .font(.headline)
-                                    .padding(.horizontal, 20)
-                                    .frame(height: 46)
-                                    .contentShape(.capsule)
+                            if let cta = errorActionTitle {
+                                Button(action: handleErrorAction) {
+                                    Label(cta, systemImage: errorActionSymbol)
+                                        .font(.headline)
+                                        .padding(.horizontal, 20)
+                                        .frame(height: 46)
+                                        .contentShape(.capsule)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.white)
+                                .lukaGlass(.regular.tint(.accentColor).interactive(), in: .capsule)
+                                .padding(.top, 4)
                             }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.white)
-                            .lukaGlass(.regular.tint(.accentColor).interactive(), in: .capsule)
-                            .padding(.top, 4)
                         } else if model.isListening {
                             ProgressView()
                                 .controlSize(.large)
@@ -120,16 +122,27 @@ struct CaptionsScreen: View {
                 VStack(alignment: .leading, spacing: 8) {
                     statusOverlay(narrow: narrow, currentSpeaker: rows.last?.speaker)
                     if !rows.isEmpty, case .error(let message) = model.status {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                            Text(message)
-                                .font(.footnote)
-                                .foregroundStyle(.white)
-                                .lineLimit(2)
+                        Button(action: handleErrorAction) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                                Text(message)
+                                    .foregroundStyle(.white)
+                                    .multilineTextAlignment(.leading)
+                                    .lineLimit(2)
+                                if let cta = errorActionTitle {
+                                    Text(cta)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(.tint)
+                                        .fixedSize()
+                                }
+                            }
+                            .font(.footnote)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .contentShape(.capsule)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .buttonStyle(.plain)
                         .background(Color(white: 0.16), in: .capsule)
                         .overlay(Capsule().strokeBorder(.orange.opacity(0.45), lineWidth: 1))
                     }
@@ -166,14 +179,15 @@ struct CaptionsScreen: View {
                 .padding(.bottom, 16)
         }
         .sheet(isPresented: $showsLanguages) { LanguageSheet() }
+        .sheet(isPresented: $showsSettings) { SettingsScreen() }
         .statusBarHidden(!showsControls)
         .persistentSystemOverlays(.hidden)
         .onAppear { model.isShowingCaptions = true }
         .onDisappear { model.isShowingCaptions = false }
         .task(id: hideToken) {
-            guard showsControls, model.isListening, !showsLanguages else { return }
+            guard showsControls, model.isListening, !showsLanguages, !showsSettings else { return }
             try? await Task.sleep(for: .seconds(3.5))
-            guard !Task.isCancelled, showsControls, model.isListening, !showsLanguages else { return }
+            guard !Task.isCancelled, showsControls, model.isListening, !showsLanguages, !showsSettings else { return }
             withAnimation(.smooth) { showsControls = false }
         }
         .onChange(of: model.isListening) { _, listening in
@@ -186,9 +200,42 @@ struct CaptionsScreen: View {
         .onChange(of: showsLanguages) { _, open in
             if !open { bumpAutoHide() }
         }
+        .onChange(of: showsSettings) { _, open in
+            if !open { bumpAutoHide() }
+        }
         .onChange(of: model.captionLanguage) {
             bumpAutoHide()
         }
+    }
+
+    private var errorActionTitle: String? {
+        switch model.errorAction {
+        case .openSystemSettings: tr("Open Settings")
+        case .openAppSettings: tr("Settings")
+        case .retry: tr("Try Again")
+        case nil: nil
+        }
+    }
+
+    private var errorActionSymbol: String {
+        switch model.errorAction {
+        case .openSystemSettings, .openAppSettings: "gearshape"
+        case .retry, nil: "arrow.clockwise"
+        }
+    }
+
+    private func handleErrorAction() {
+        switch model.errorAction {
+        case .openSystemSettings:
+            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        case .openAppSettings:
+            showsSettings = true
+        case .retry:
+            model.startListening()
+        case nil:
+            break
+        }
+        bumpAutoHide()
     }
 
     private func sameSpeaker(_ a: SpeakerID?, _ b: SpeakerID?, in transcript: Transcript) -> Bool {
@@ -270,7 +317,7 @@ struct CaptionsScreen: View {
                     }
                 } label: {
                     Text(model.captionLanguageFilter?.uppercased() ?? tr("All"))
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize()
                         .padding(.horizontal, 8)

@@ -103,7 +103,7 @@ struct SessionScreen: View {
                 }
                 Section {
                     Button(tr("Delete…"), systemImage: "trash", role: .destructive) { confirmingDelete = true }
-                        .disabled(transcript.lines.isEmpty && isLive)
+                        .disabled(isLive && transcript.lines.isEmpty && !model.store.isSaved(transcript.id))
                 }
             } label: {
                 Label(tr("More"), systemImage: "ellipsis.circle")
