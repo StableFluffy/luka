@@ -55,11 +55,13 @@ public final class SessionStore {
         cache[transcript.id] = transcript
     }
 
-    /// Writes the session if it changed. Sessions with nothing said are never written.
+    /// Writes the session if it changed. Brand-new sessions with nothing said are never written,
+    /// while edits (including deleting the last line) on an already-saved session are persisted.
     public func save(_ transcript: Transcript) {
         guard !deleted.contains(transcript.id) else { return }
         cache[transcript.id] = transcript
-        guard !transcript.lines.isEmpty, savedRevision[transcript.id] != transcript.revision else { return }
+        let alreadySaved = summaries.contains(where: { $0.id == transcript.id })
+        guard (!transcript.lines.isEmpty || alreadySaved), savedRevision[transcript.id] != transcript.revision else { return }
         let snapshot = transcript.snapshot
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         try? data.write(to: url(transcript.id), options: .atomic)

@@ -113,6 +113,48 @@ import Testing
         #expect(engine.startedAt == nil)
         #expect(engine.level == 0)
     }
+
+    @Test func newlineOnlyKeyIsTreatedAsEmpty() {
+        let engine = ListeningEngine(apiKey: " \n\t ", region: .us, pausesWhenQuiet: true)
+        #expect(!engine.hasKey)
+    }
+
+    @Test func clearErrorOnlyResetsErrorStatus() {
+        let engine = ListeningEngine(apiKey: "", region: .us, pausesWhenQuiet: true)
+        engine.captureFailed(Broken())
+        #expect(engine.status == .error("No input"))
+        engine.clearError()
+        #expect(engine.status == .idle)
+    }
+}
+
+@MainActor
+@Suite struct SessionStoreTests {
+    @Test func deletingLastLineOfSavedSessionPersistsAcrossReload() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("luka-store-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = SessionStore(base: dir)
+        let empty = Transcript()
+        store.save(empty)
+        #expect(store.summaries.isEmpty)
+
+        let session = Transcript()
+        session.ingest(SonioxResponse(tokens: [SonioxToken(text: "Hello", isFinal: true)]))
+        store.save(session)
+        #expect(store.summaries.count == 1)
+        #expect(store.summaries[0].preview == "Hello")
+
+        let id = try #require(session.lines.first?.id)
+        session.delete(line: id)
+        store.save(session)
+        #expect(store.summaries.count == 1)
+        #expect(store.summaries[0].preview.isEmpty)
+
+        let reloaded = SessionStore(base: dir)
+        let loaded = try #require(reloaded.transcript(session.id))
+        #expect(loaded.lines.isEmpty)
+    }
 }
 
 @Suite struct StringsTests {

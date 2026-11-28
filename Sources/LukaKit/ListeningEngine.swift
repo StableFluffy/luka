@@ -84,7 +84,7 @@ public final class ListeningEngine {
         if hasKey, region == nil { checkKey(after: .zero) }
     }
 
-    public var hasKey: Bool { !apiKey.trimmingCharacters(in: .whitespaces).isEmpty }
+    public var hasKey: Bool { !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     public var isListening: Bool { [.live, .connecting, .reconnecting, .standby].contains(status) }
 
     // MARK: Listening
@@ -163,6 +163,11 @@ public final class ListeningEngine {
         level = 0
         startedAt = nil
         status = .error(error.localizedDescription)
+    }
+
+    /// Resets a displayed error back to `.idle` without touching an active session.
+    public func clearError() {
+        if case .error = status { status = .idle }
     }
 
     /// Soniox bills while a stream is open, so a pause keeps it only long enough for a quick resume.
@@ -290,7 +295,7 @@ public final class ListeningEngine {
     @ObservationIgnored private var findingRegion = false
     @ObservationIgnored private var retriedRegion = false
 
-    private var trimmedKey: String { apiKey.trimmingCharacters(in: .whitespaces) }
+    private var trimmedKey: String { apiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Checks the key in every region and keeps the one that accepts it.
     private func checkKey(after delay: Duration) {
