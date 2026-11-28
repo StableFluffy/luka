@@ -1,0 +1,107 @@
+import LukaKit
+import SwiftUI
+
+/// The first screen: Luka needs a Soniox key before anything else.
+struct OnboardingView: View {
+    @Environment(PhoneModel.self) private var model
+    @State private var key = ""
+    @State private var checking = false
+    @State private var problem: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 28) {
+                VStack(spacing: 14) {
+                    Image(systemName: "captions.bubble.fill")
+                        .font(.system(size: 64))
+                        .foregroundStyle(.tint)
+                        .symbolRenderingMode(.hierarchical)
+                    Text(verbatim: "Luka")
+                        .font(.largeTitle.bold())
+                    Text(tr("Live captions and translation for the people around you."))
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.top, 48)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(tr("API key"))
+                        .font(.subheadline.weight(.semibold))
+                    HStack(spacing: 8) {
+                        SecureField(tr("Paste your Soniox API key"), text: $key)
+                            .textContentType(.password)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .focused($focused)
+                            .submitLabel(.go)
+                            .onSubmit(connect)
+                        if key.isEmpty {
+                            Button {
+                                key = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            } label: {
+                                Image(systemName: "doc.on.clipboard")
+                            }
+                            .accessibilityLabel(tr("Paste"))
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 50)
+                    .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 12, style: .continuous))
+
+                    if let problem {
+                        Label(problem, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text(tr("Stored in this device’s Keychain and sent only to Soniox."))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Button(action: connect) {
+                    ZStack {
+                        Text(tr("Connect Soniox")).opacity(checking ? 0 : 1)
+                        if checking { ProgressView() }
+                    }
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 30)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || checking)
+
+                Link(tr("Get a key at console.soniox.com"), destination: URL(string: "https://console.soniox.com")!)
+                    .font(.subheadline)
+
+                Text(tr("Soniox bills per hour of audio. Luka pauses the stream when it goes quiet."))
+                    .font(.footnote)
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, 28)
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func connect() {
+        let candidate = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !candidate.isEmpty, !checking else { return }
+        checking = true
+        problem = nil
+        Task {
+            let result = await model.submitKey(candidate)
+            checking = false
+            switch result {
+            case .region: focused = false
+            case .invalid: problem = tr("Soniox doesn’t recognize this key.")
+            case .unreachable: focused = false
+            }
+        }
+    }
+}
