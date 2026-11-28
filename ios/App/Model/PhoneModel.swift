@@ -1,3 +1,4 @@
+import AVFoundation
 import LukaKit
 import Observation
 import SwiftUI
@@ -20,6 +21,7 @@ final class PhoneModel {
     @ObservationIgnored private var autosave: Timer?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var resumeAfterInterruption = false
+    @ObservationIgnored private var retryCaptureActivation = false
     /// The microphone's samples arrive on an audio thread in whatever block size the hardware
     /// likes; the mixer turns them into the 100 ms chunks the engine expects.
     @ObservationIgnored private let mixer = AudioMixer()
@@ -76,8 +78,10 @@ final class PhoneModel {
         }
         engine.startCapture = { [weak self] in
             guard let self else { return }
+            let retry = self.retryCaptureActivation
+            self.retryCaptureActivation = false
             do {
-                try await self.microphone.start()
+                try await self.microphone.start(retryActivation: retry)
             } catch let error as PhoneMicrophone.CaptureError where error == .denied {
                 self.lastErrorWasMicDenied = true
                 throw error
@@ -98,7 +102,8 @@ final class PhoneModel {
         microphone.onInterruptionBegan = { [weak self] in
             Task { @MainActor in
                 guard let self, self.isListening else { return }
-                self.resumeAfterInterruption = true
+                // Only auto-resume if actively streaming; don't wake a silent standby session into a billed stream.
+                self.resumeAfterInterruption = [.live, .connecting, .reconnecting].contains(self.status)
                 self.engine.pause()
             }
         }
@@ -106,6 +111,7 @@ final class PhoneModel {
             Task { @MainActor in
                 guard let self, self.resumeAfterInterruption else { return }
                 self.resumeAfterInterruption = false
+                self.retryCaptureActivation = true
                 self.startListening()
             }
         }
@@ -239,6 +245,7 @@ final class PhoneModel {
     }
 
     func removeAPIKey() {
+        CaptionPiP.shared.stop()
         endSession()
         apiKey = ""
     }
@@ -248,7 +255,17 @@ final class PhoneModel {
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) {
-        if phase == .background { saveLive() }
+        switch phase {
+        case .background:
+            saveLive()
+        case .active:
+            if lastErrorWasMicDenied, AVAudioApplication.shared.recordPermission == .granted {
+                lastErrorWasMicDenied = false
+                engine.clearError()
+            }
+        default:
+            break
+        }
     }
 
     private func rememberLive() {
@@ -275,7 +292,10 @@ final class PhoneModel {
     func submitKey(_ key: String) async -> KeyCheck.Result {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let result = await engine.submitKey(trimmed)
-        if result != .invalid { Keychain.save(trimmed) }
+        if result != .invalid {
+            Keychain.save(trimmed)
+            engine.clearError()
+        }
         return result
     }
 

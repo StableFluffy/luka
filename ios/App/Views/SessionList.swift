@@ -6,9 +6,14 @@ struct SessionList: View {
     @Environment(PhoneModel.self) private var model
     @Binding var column: NavigationSplitViewColumn
     @Binding var showsSettings: Bool
+    private enum RenameTarget {
+        case live
+        case earlier(SessionStore.Summary)
+    }
+
     @State private var query = ""
     @State private var pendingDelete: UUID?
-    @State private var renamingSummary: SessionStore.Summary?
+    @State private var renamingTarget: RenameTarget?
     @State private var renameDraft = ""
 
     private var filteredEarlier: [SessionStore.Summary] {
@@ -62,6 +67,17 @@ struct SessionList: View {
                 Section {
                     LiveSessionRow(transcript: live)
                         .tag(live.id)
+                        .contextMenu {
+                            Button(tr("Rename…"), systemImage: "pencil") {
+                                renameDraft = model.title(live)
+                                renamingTarget = .live
+                            }
+                            if !live.lines.isEmpty {
+                                Button(tr("Copy Transcript"), systemImage: "doc.on.doc") {
+                                    model.copy(live)
+                                }
+                            }
+                        }
                 }
             }
             ForEach(earlierSections, id: \.title) { section in
@@ -81,7 +97,7 @@ struct SessionList: View {
                                 }
                                 Button(tr("Rename…"), systemImage: "pencil") {
                                     renameDraft = summary.title.isEmpty ? PhoneModel.defaultTitle(summary.createdAt) : summary.title
-                                    renamingSummary = summary
+                                    renamingTarget = .earlier(summary)
                                 }
                                 Button(tr("Copy Transcript"), systemImage: "doc.on.doc") {
                                     if let t = model.store.transcript(summary.id) { model.copy(t) }
@@ -104,21 +120,35 @@ struct SessionList: View {
             }
         }
         .searchable(text: $query, prompt: tr("Search sessions"))
+        .overlay {
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !liveMatchesQuery, earlierSections.isEmpty {
+                ContentUnavailableView.search(text: query)
+            }
+        }
         .navigationTitle(Text(verbatim: "Luka"))
         .alert(tr("Rename…"), isPresented: Binding(
-            get: { renamingSummary != nil },
-            set: { if !$0 { renamingSummary = nil } }
+            get: { renamingTarget != nil },
+            set: { if !$0 { renamingTarget = nil } }
         )) {
             TextField(tr("Title"), text: $renameDraft)
             Button(tr("Save")) {
-                if let summary = renamingSummary, let t = model.store.transcript(summary.id) {
-                    let trimmed = renameDraft.trimmingCharacters(in: .whitespaces)
+                let trimmed = renameDraft.trimmingCharacters(in: .whitespaces)
+                switch renamingTarget {
+                case .live:
+                    let t = model.transcript
                     t.title = trimmed == PhoneModel.defaultTitle(t) ? "" : trimmed
                     model.store.save(t)
+                case .earlier(let summary):
+                    if let t = model.store.transcript(summary.id) {
+                        t.title = trimmed == PhoneModel.defaultTitle(t) ? "" : trimmed
+                        model.store.save(t)
+                    }
+                case nil:
+                    break
                 }
-                renamingSummary = nil
+                renamingTarget = nil
             }
-            Button(tr("Cancel"), role: .cancel) { renamingSummary = nil }
+            Button(tr("Cancel"), role: .cancel) { renamingTarget = nil }
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {

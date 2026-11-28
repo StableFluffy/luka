@@ -231,65 +231,92 @@ struct LineView: View {
 }
 
 private struct EditLineSheet: View {
+    private struct TranslationDraft: Identifiable {
+        let id: String
+        let language: String?
+        var text: String
+    }
+
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let transcript: Transcript
     let line: Line
+    @State private var originalDraft: String
+    @State private var singleTranslationDraft: String
+    @State private var multiTranslationDrafts: [TranslationDraft]
+
+    init(transcript: Transcript, line: Line) {
+        self.transcript = transcript
+        self.line = line
+        _originalDraft = State(initialValue: line.original)
+        _singleTranslationDraft = State(initialValue: line.translation)
+        let multi: [TranslationDraft] = if line.extraTranslations?.isEmpty ?? true {
+            []
+        } else {
+            line.translations.enumerated().map { idx, item in
+                TranslationDraft(id: item.language ?? "#\(idx)", language: item.language, text: item.text)
+            }
+        }
+        _multiTranslationDrafts = State(initialValue: multi)
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 if line.expectsTranslation {
                     Section(tr("Translation")) {
-                        if line.extraTranslations?.isEmpty ?? true {
-                            TextField(tr("Translation"), text: Binding(
-                                get: { currentLine?.translation ?? "" },
-                                set: { transcript.edit(line: line.id, translation: $0) }
-                            ), axis: .vertical)
-                            .lineLimit(2...8)
+                        if multiTranslationDrafts.isEmpty {
+                            TextField(tr("Translation"), text: $singleTranslationDraft, axis: .vertical)
+                                .lineLimit(2...8)
                         } else {
-                            ForEach(currentLine?.translations ?? [], id: \.language) { item in
+                            ForEach($multiTranslationDrafts) { $draft in
                                 VStack(alignment: .leading, spacing: 4) {
-                                    if let code = item.language {
+                                    if let code = draft.language {
                                         Text(Languages.name(code, in: Localizer.shared.locale))
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(.secondary)
                                     }
-                                    TextField(tr("Translation"), text: Binding(
-                                        get: { currentLine?.translations.first(where: { $0.language == item.language })?.text ?? "" },
-                                        set: { transcript.edit(line: line.id, translation: $0, language: item.language) }
-                                    ), axis: .vertical)
-                                    .lineLimit(2...8)
+                                    TextField(tr("Translation"), text: $draft.text, axis: .vertical)
+                                        .lineLimit(2...8)
                                 }
                             }
                         }
                     }
                 }
                 Section(tr("Original")) {
-                    TextField(tr("Original"), text: Binding(
-                        get: { currentLine?.original ?? "" },
-                        set: { transcript.edit(line: line.id, original: $0) }
-                    ), axis: .vertical)
-                    .lineLimit(2...8)
+                    TextField(tr("Original"), text: $originalDraft, axis: .vertical)
+                        .lineLimit(2...8)
                 }
             }
             .navigationTitle(tr("Edit Line"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(tr("Cancel")) { dismiss() }
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(tr("Done")) {
-                        model.store.save(transcript)
+                    Button(tr("Save")) {
+                        commit()
                         dismiss()
                     }
                 }
             }
-            .onDisappear { model.store.save(transcript) }
         }
         .presentationDetents([.medium, .large])
     }
 
-    private var currentLine: Line? {
-        transcript.lines.first(where: { $0.id == line.id })
+    private func commit() {
+        transcript.edit(line: line.id, original: originalDraft)
+        if line.expectsTranslation {
+            if multiTranslationDrafts.isEmpty {
+                transcript.edit(line: line.id, translation: singleTranslationDraft)
+            } else {
+                for draft in multiTranslationDrafts {
+                    transcript.edit(line: line.id, translation: draft.text, language: draft.language)
+                }
+            }
+        }
+        model.store.save(transcript)
     }
 }
 

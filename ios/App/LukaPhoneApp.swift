@@ -21,19 +21,23 @@ struct RootView: View {
     @State private var showsSettings = false
 
     var body: some View {
-        ZStack {
-            if model.hasKey {
-                MainView(showsSettings: $showsSettings)
-                    .transition(.opacity)
-            } else {
-                OnboardingView()
-                    .transition(.opacity)
+        Group {
+            ZStack {
+                if model.hasKey {
+                    MainView(showsSettings: $showsSettings)
+                        .transition(.opacity)
+                } else {
+                    OnboardingView()
+                        .transition(.opacity)
+                }
             }
+            .id(localizer.language)
+            .animation(.smooth, value: model.hasKey)
         }
-        .id(localizer.language)
-        .animation(.smooth, value: model.hasKey)
+        .environment(\.locale, localizer.locale)
         .sheet(isPresented: $showsSettings) {
             SettingsScreen()
+                .environment(\.locale, localizer.locale)
         }
         .overlay(alignment: .top) { NoticeBanner() }
     }

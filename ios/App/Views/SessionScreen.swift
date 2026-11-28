@@ -33,7 +33,6 @@ struct SessionScreen: View {
                 SpeakerSheet(transcript: transcript, id: ref.id)
             }
             .fullScreenCover(isPresented: $showsCaptions) { CaptionsScreen() }
-            .onChange(of: showsCaptions) { _, showing in model.isShowingCaptions = showing }
             .alert(tr("Rename…"), isPresented: $renaming) {
                 TextField(tr("Title"), text: $newTitle)
                 Button(tr("Save")) {
@@ -44,7 +43,6 @@ struct SessionScreen: View {
                 Button(tr("Cancel"), role: .cancel) {}
             }
             .onDisappear {
-                model.isShowingCaptions = false
                 if !isLive { model.store.save(transcript) }
             }
             #if DEBUG
@@ -77,7 +75,7 @@ struct SessionScreen: View {
                 .disabled(transcript.lines.isEmpty)
                 Section {
                     @Bindable var model = model
-                    Toggle(isOn: $model.showsOriginal) { Label(tr("Show Original"), systemImage: "text.quote") }
+                    Toggle(isOn: $model.showsOriginal) { Label(tr("Show Original"), systemImage: "character.bubble") }
                     if !transcript.visibleSpeakers.isEmpty {
                         Menu {
                             ForEach(transcript.visibleSpeakers) { speaker in

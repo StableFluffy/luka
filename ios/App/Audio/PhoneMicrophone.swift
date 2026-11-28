@@ -22,6 +22,7 @@ final class PhoneMicrophone: @unchecked Sendable {
     private let lock = NSLock()
     private var engine = AVAudioEngine()
     private var running = false
+    private var interrupted = false
     private var captureObservers: [NSObjectProtocol] = []
     private var interruptionObserver: NSObjectProtocol?
 
@@ -49,9 +50,17 @@ final class PhoneMicrophone: @unchecked Sendable {
             switch type {
             case .began:
                 AudioLog.write("microphone interrupted")
+                self.lock.withLock {
+                    self.interrupted = true
+                    if self.running {
+                        self.engine.stop()
+                        self.engine.inputNode.removeTap(onBus: 0)
+                    }
+                }
                 self.onInterruptionBegan()
             case .ended:
                 AudioLog.write("microphone interruption ended")
+                self.lock.withLock { self.interrupted = false }
                 self.onInterruptionEnded()
             default:
                 break
@@ -74,9 +83,29 @@ final class PhoneMicrophone: @unchecked Sendable {
         }
     }
 
-    func start() async throws {
+    func start(retryActivation: Bool = false) async throws {
         guard await Self.requestAccess() else { throw CaptureError.denied }
+        // Right after a phone call ends, AVAudioSession activation can briefly fail while iOS hands audio back.
+        let retryDelays: [Duration] = retryActivation ? [.milliseconds(350), .milliseconds(650)] : []
+        for attempt in 0...retryDelays.count {
+            try Task.checkCancellation()
+            do {
+                try startLocked()
+                AudioLog.write("microphone started: \(AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "?")")
+                return
+            } catch let error as CaptureError {
+                throw error
+            } catch {
+                guard attempt < retryDelays.count else { throw error }
+                AudioLog.write("microphone start retrying after interruption: \(error.localizedDescription)")
+                try await Task.sleep(for: retryDelays[attempt])
+            }
+        }
+    }
+
+    private func startLocked() throws {
         try lock.withLock {
+            interrupted = false
             let session = AVAudioSession.sharedInstance()
             try configure(session)
             try session.setActive(true)
@@ -91,13 +120,13 @@ final class PhoneMicrophone: @unchecked Sendable {
             running = true
             observeCaptureLocked()
         }
-        AudioLog.write("microphone started: \(AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "?")")
     }
 
     func stop() {
         let (wasRunning, oldObservers, keepActive) = lock.withLock { () -> (Bool, [NSObjectProtocol], Bool) in
             let prev = running
             running = false
+            interrupted = false
             engine.stop()
             engine.inputNode.removeTap(onBus: 0)
             let obs = captureObservers
@@ -137,7 +166,7 @@ final class PhoneMicrophone: @unchecked Sendable {
 
     private func restart(_ reason: String, resetEngine: Bool = false) {
         let failure: Error? = lock.withLock {
-            guard running else { return nil }
+            guard running, !interrupted else { return nil }
             AudioLog.write("restarting microphone: \(reason)")
             engine.stop()
             engine.inputNode.removeTap(onBus: 0)

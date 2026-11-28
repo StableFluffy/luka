@@ -149,6 +149,7 @@ struct SettingsScreen: View {
             }
             .onAppear { draftKey = model.apiKey }
         }
+        .overlay(alignment: .top) { NoticeBanner() }
     }
 
     private func saveKey() {
@@ -187,8 +188,10 @@ struct SettingsScreen: View {
 
 private struct KeyStatusRow: View {
     @Environment(PhoneModel.self) private var model
+    @State private var localizer = Localizer.shared
 
     var body: some View {
+        let _ = localizer.language
         switch model.keyState {
         case .checking:
             Label { Text(tr("Checking key…")) } icon: { ProgressView() }

@@ -27,42 +27,94 @@ struct LanguageSheet: View {
                 Section {
                     switch model.languages.mode {
                     case .translate:
-                        LanguageRow(label: tr("From"), selection: $model.languages.source, allowsAuto: true)
-                        LanguageRow(label: tr("To"), selection: $model.languages.target, allowsAuto: false)
-                        Button(tr("Swap"), systemImage: "arrow.up.arrow.down") {
-                            let s = model.languages.source
-                            model.languages.source = model.languages.target
-                            model.languages.target = s
+                        LanguageRow(label: tr("From"), selection: Binding(
+                            get: { model.languages.source },
+                            set: { next in
+                                updateLanguages {
+                                    if next == $0.target, $0.source != "auto" {
+                                        $0.target = $0.source
+                                    }
+                                    $0.source = next
+                                }
+                            }
+                        ), allowsAuto: true)
+                        LanguageRow(label: tr("To"), selection: Binding(
+                            get: { model.languages.target },
+                            set: { next in
+                                updateLanguages {
+                                    if next == $0.source {
+                                        $0.source = $0.target
+                                    }
+                                    $0.target = next
+                                }
+                            }
+                        ), allowsAuto: false)
+                        if model.languages.source != "auto" {
+                            Button(tr("Swap"), systemImage: "arrow.up.arrow.down") {
+                                updateLanguages {
+                                    let s = $0.source
+                                    $0.source = $0.target
+                                    $0.target = s
+                                }
+                            }
                         }
-                        .disabled(model.languages.source == "auto")
                     case .twoWay:
                         LanguageRow(label: tr("Between"), selection: Binding(
                             get: { model.languages.languageA },
                             set: { next in
-                                if next == model.languages.languageB {
-                                    model.languages.languageB = model.languages.languageA
+                                updateLanguages {
+                                    if next == $0.languageB { $0.languageB = $0.languageA }
+                                    $0.languageA = next
                                 }
-                                model.languages.languageA = next
                             }
                         ), allowsAuto: false)
                         LanguageRow(label: tr("and"), selection: Binding(
                             get: { model.languages.languageB },
                             set: { next in
-                                if next == model.languages.languageA {
-                                    model.languages.languageA = model.languages.languageB
+                                updateLanguages {
+                                    if next == $0.languageA { $0.languageA = $0.languageB }
+                                    $0.languageB = next
                                 }
-                                model.languages.languageB = next
                             }
                         ), allowsAuto: false)
                         Button(tr("Swap"), systemImage: "arrow.up.arrow.down") {
-                            let a = model.languages.languageA
-                            model.languages.languageA = model.languages.languageB
-                            model.languages.languageB = a
+                            updateLanguages {
+                                let a = $0.languageA
+                                $0.languageA = $0.languageB
+                                $0.languageB = a
+                            }
                         }
                     case .threeWay:
-                        LanguageRow(label: tr("Language A"), selection: $model.languages.languageA, allowsAuto: false)
-                        LanguageRow(label: tr("Language B"), selection: $model.languages.languageB, allowsAuto: false)
-                        LanguageRow(label: tr("Language C"), selection: $model.languages.languageC, allowsAuto: false)
+                        LanguageRow(label: tr("Language A"), selection: Binding(
+                            get: { model.languages.languageA },
+                            set: { next in
+                                updateLanguages {
+                                    if next == $0.languageB { $0.languageB = $0.languageA }
+                                    else if next == $0.languageC { $0.languageC = $0.languageA }
+                                    $0.languageA = next
+                                }
+                            }
+                        ), allowsAuto: false)
+                        LanguageRow(label: tr("Language B"), selection: Binding(
+                            get: { model.languages.languageB },
+                            set: { next in
+                                updateLanguages {
+                                    if next == $0.languageA { $0.languageA = $0.languageB }
+                                    else if next == $0.languageC { $0.languageC = $0.languageB }
+                                    $0.languageB = next
+                                }
+                            }
+                        ), allowsAuto: false)
+                        LanguageRow(label: tr("Language C"), selection: Binding(
+                            get: { model.languages.languageC },
+                            set: { next in
+                                updateLanguages {
+                                    if next == $0.languageA { $0.languageA = $0.languageC }
+                                    else if next == $0.languageB { $0.languageB = $0.languageC }
+                                    $0.languageC = next
+                                }
+                            }
+                        ), allowsAuto: false)
                     case .transcribe:
                         LanguageRow(label: tr("Language"), selection: $model.languages.source, allowsAuto: true)
                     }
@@ -87,6 +139,12 @@ struct LanguageSheet: View {
             .animation(.smooth, value: model.languages.mode)
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func updateLanguages(_ transform: (inout LanguageSettings) -> Void) {
+        var next = model.languages
+        transform(&next)
+        model.languages = next
     }
 
     private func modeTile(_ mode: TranslationMode, _ symbol: String, _ title: String) -> some View {

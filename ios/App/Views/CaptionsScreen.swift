@@ -24,17 +24,44 @@ struct CaptionsScreen: View {
             let textWidth = geo.size.width - padding * 2 - (gutter > 0 ? gutter + metrics.gutterSpacing : 0) - 4
             let language = model.captionLanguageFilter
             let dual = model.captionShowsOriginal || language != nil
+            let hasError: Bool = if case .error = model.status { true } else { false }
+            let hasSpeakerBadge = narrow && !transcript.lines.isEmpty
+            let topReserve: CGFloat = (showsControls ? 64 : 12)
+                + (hasSpeakerBadge || (!showsControls && model.status != .idle) ? 32 : 0)
+                + (hasError && !transcript.lines.isEmpty ? 56 : 0)
             let rows = CaptionLayout.rows(
                 CaptionLayout.blocks(from: transcript, dual: dual, language: language, limit: 24),
                 width: textWidth, metrics: metrics, dual: dual,
-                budget: geo.size.height - metrics.verticalPadding * 2,
+                budget: max(0, geo.size.height - metrics.verticalPadding * 2 - topReserve),
                 originalBelow: true,
                 same: { a, b in a.map(transcript.canonical) == b.map(transcript.canonical) })
 
             ZStack(alignment: .bottomLeading) {
                 if rows.isEmpty {
                     VStack(spacing: 16) {
-                        if model.isListening {
+                        if case .error(let message) = model.status {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 40))
+                                .foregroundStyle(.orange)
+                            Text(message)
+                                .font(.title3.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            Button {
+                                model.startListening()
+                                bumpAutoHide()
+                            } label: {
+                                Label(tr("Try Again"), systemImage: "arrow.clockwise")
+                                    .font(.headline)
+                                    .padding(.horizontal, 20)
+                                    .frame(height: 46)
+                                    .contentShape(.capsule)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.white)
+                            .lukaGlass(.regular.tint(.accentColor).interactive(), in: .capsule)
+                            .padding(.top, 4)
+                        } else if model.isListening {
                             ProgressView()
                                 .controlSize(.large)
                             Text(model.status.label)
@@ -68,11 +95,16 @@ struct CaptionsScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(rows) { row in
-                            CaptionRowView(row: row, metrics: metrics, gutter: gutter, bar: narrow)
-                                .transition(.asymmetric(
-                                    insertion: .offset(y: row.height * 0.6).combined(with: .opacity),
-                                    removal: .opacity))
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                            let samePrev = index > 0 && sameSpeaker(rows[index - 1].speaker, row.speaker, in: transcript)
+                            let sameNext = index + 1 < rows.count && sameSpeaker(rows[index + 1].speaker, row.speaker, in: transcript)
+                            CaptionRowView(
+                                row: row, metrics: metrics, gutter: gutter,
+                                bar: narrow, isFirstInTurn: !samePrev, isLastInTurn: !sameNext
+                            )
+                            .transition(.asymmetric(
+                                insertion: .offset(y: row.height * 0.6).combined(with: .opacity),
+                                removal: .opacity))
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -85,16 +117,31 @@ struct CaptionsScreen: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .bottomLeading)
             .clipped()
             .overlay(alignment: .topLeading) {
-                if !showsControls {
+                VStack(alignment: .leading, spacing: 8) {
                     statusOverlay(narrow: narrow, currentSpeaker: rows.last?.speaker)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 12)
-                        .transition(.opacity)
+                    if !rows.isEmpty, case .error(let message) = model.status {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                            Text(message)
+                                .font(.footnote)
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color(white: 0.16), in: .capsule)
+                        .overlay(Capsule().strokeBorder(.orange.opacity(0.45), lineWidth: 1))
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, showsControls ? 64 : 12)
+                .animation(.smooth, value: showsControls)
             }
         }
         .background(.black)
         .environment(\.colorScheme, .dark)
+        .environment(\.locale, Localizer.shared.locale)
         .contentShape(.rect)
         .onTapGesture {
             withAnimation(.smooth) { showsControls.toggle() }
@@ -114,9 +161,15 @@ struct CaptionsScreen: View {
         .overlay(alignment: .top) {
             if showsControls { controls.transition(.move(edge: .top).combined(with: .opacity)) }
         }
+        .overlay(alignment: .bottom) {
+            NoticeBanner()
+                .padding(.bottom, 16)
+        }
         .sheet(isPresented: $showsLanguages) { LanguageSheet() }
         .statusBarHidden(!showsControls)
         .persistentSystemOverlays(.hidden)
+        .onAppear { model.isShowingCaptions = true }
+        .onDisappear { model.isShowingCaptions = false }
         .task(id: hideToken) {
             guard showsControls, model.isListening, !showsLanguages else { return }
             try? await Task.sleep(for: .seconds(3.5))
@@ -133,12 +186,20 @@ struct CaptionsScreen: View {
         .onChange(of: showsLanguages) { _, open in
             if !open { bumpAutoHide() }
         }
+        .onChange(of: model.captionLanguage) {
+            bumpAutoHide()
+        }
+    }
+
+    private func sameSpeaker(_ a: SpeakerID?, _ b: SpeakerID?, in transcript: Transcript) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        return transcript.canonical(a) == transcript.canonical(b)
     }
 
     @ViewBuilder
     private func statusOverlay(narrow: Bool, currentSpeaker: SpeakerID?) -> some View {
         HStack(spacing: 8) {
-            if model.status != .idle {
+            if !showsControls, model.status != .idle {
                 Circle()
                     .fill(model.status.dotColor)
                     .frame(width: 7, height: 7)
@@ -156,7 +217,7 @@ struct CaptionsScreen: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .background(.white.opacity(0.1), in: .capsule)
+                .background(Color(white: 0.14), in: .capsule)
             }
         }
     }
@@ -210,6 +271,8 @@ struct CaptionsScreen: View {
                 } label: {
                     Text(model.captionLanguageFilter?.uppercased() ?? tr("All"))
                         .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize()
                         .padding(.horizontal, 8)
                         .frame(height: 28)
                         .background(.white.opacity(0.14), in: .capsule)
@@ -228,14 +291,16 @@ struct CaptionsScreen: View {
                 .accessibilityLabel(tr("Captions over other apps"))
             }
 
-            Button {
-                model.captionShowsOriginal.toggle()
-                bumpAutoHide()
-            } label: {
-                Image(systemName: "text.quote").frame(width: 36, height: 36).contentShape(.circle)
-                    .foregroundStyle(model.captionShowsOriginal ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            if model.languages.mode != .transcribe {
+                Button {
+                    model.captionShowsOriginal.toggle()
+                    bumpAutoHide()
+                } label: {
+                    Image(systemName: "character.bubble").frame(width: 36, height: 36).contentShape(.circle)
+                        .foregroundStyle(model.captionShowsOriginal ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                }
+                .accessibilityLabel(tr("Show Original"))
             }
-            .accessibilityLabel(tr("Show Original"))
 
             Button {
                 model.captionFontSize = max(PhoneModel.captionFontRange.lowerBound, model.captionFontSize - 4)
@@ -275,13 +340,24 @@ struct CaptionRowView: View {
     let gutter: CGFloat
     /// A speaker-colored bar in place of names.
     var bar = false
+    var isFirstInTurn = true
+    var isLastInTurn = true
 
     var body: some View {
         HStack(alignment: bar ? .center : .firstTextBaseline, spacing: gutter > 0 ? metrics.gutterSpacing : 0) {
             if bar {
-                Capsule()
-                    .fill(row.speaker.map { model.speakerColor($0) } ?? .clear)
-                    .frame(width: gutter, height: max(8, row.height - 4))
+                let topInset: CGFloat = isFirstInTurn ? 4 : 0
+                let bottomInset: CGFloat = isLastInTurn ? 4 : 0
+                let topRadius: CGFloat = isFirstInTurn ? gutter / 2 : 0
+                let bottomRadius: CGFloat = isLastInTurn ? gutter / 2 : 0
+                UnevenRoundedRectangle(
+                    topLeadingRadius: topRadius, bottomLeadingRadius: bottomRadius,
+                    bottomTrailingRadius: bottomRadius, topTrailingRadius: topRadius
+                )
+                .fill(row.speaker.map { model.speakerColor($0) } ?? .clear)
+                .frame(width: gutter, height: max(4, row.height - topInset - bottomInset))
+                .padding(.top, topInset)
+                .padding(.bottom, bottomInset)
             } else if gutter > 0 {
                 Group {
                     if row.showsLabel, let speaker = row.speaker {

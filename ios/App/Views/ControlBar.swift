@@ -12,7 +12,7 @@ struct ControlBar: View {
     @Namespace private var glass
 
     var body: some View {
-        let streamOpen = model.status != .idle
+        let streamOpen = model.isListening || model.status == .paused
         VStack(spacing: 10) {
             StatusPill(showsLanguages: $showsLanguages, showsSettings: $showsSettings)
             LukaGlassContainer(spacing: 10) {

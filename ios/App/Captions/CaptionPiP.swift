@@ -22,12 +22,13 @@ final class CaptionPiP: NSObject {
     @ObservationIgnored private var controller: AVPictureInPictureController?
     @ObservationIgnored private var possible: NSKeyValueObservation?
     @ObservationIgnored private var startTimeout: Task<Void, Never>?
+    @ObservationIgnored private var isStarting = false
     @ObservationIgnored private var refresh: Timer?
     /// Thread-safe mirror of `!model.isListening` for `AVPictureInPictureSampleBufferPlaybackDelegate`.
     @ObservationIgnored nonisolated private let playbackLock = NSLock()
     @ObservationIgnored nonisolated(unsafe) private var _isPlaybackPaused = true
-    /// What the last frame showed, to skip drawing the same frame again.
-    @ObservationIgnored private var drawn: ([CaptionRow], String?, String?)?
+    /// What the last frame showed (including transcript revision for speaker rename/recolor), to skip redundant draws.
+    @ObservationIgnored private var drawn: ([CaptionRow], String?, String?, Int)?
 
     /// Wide, like a caption strip. PiP keeps the frame's aspect ratio.
     private static let frameSize = CGSize(width: 1280, height: 480)
@@ -43,7 +44,21 @@ final class CaptionPiP: NSObject {
     }
 
     func toggle() {
-        if isActive { controller?.stopPictureInPicture() } else { start() }
+        if isActive {
+            controller?.stopPictureInPicture()
+        } else if isStarting {
+            ended()
+        } else {
+            start()
+        }
+    }
+
+    func stop() {
+        if isActive {
+            controller?.stopPictureInPicture()
+        } else if isStarting {
+            ended()
+        }
     }
 
     /// Notifies PiP when listening pauses/resumes so the PiP play/pause button and status badge stay accurate.
@@ -83,6 +98,7 @@ final class CaptionPiP: NSObject {
             self.controller = controller
         }
         guard let controller else { return }
+        isStarting = true
         let paused = !(model?.isListening ?? false)
         playbackLock.withLock { _isPlaybackPaused = paused }
         controller.invalidatePlaybackState()
@@ -94,8 +110,9 @@ final class CaptionPiP: NSObject {
             possible = controller.observe(\.isPictureInPicturePossible, options: [.new]) { [weak self] controller, _ in
                 guard controller.isPictureInPicturePossible else { return }
                 Task { @MainActor in
-                    self?.possible = nil
-                    self?.startTimeout?.cancel()
+                    guard let self, self.isStarting else { return }
+                    self.possible = nil
+                    self.startTimeout?.cancel()
                     controller.startPictureInPicture()
                 }
             }
@@ -110,6 +127,7 @@ final class CaptionPiP: NSObject {
     }
 
     private func began() {
+        isStarting = false
         isActive = true
         startTimeout?.cancel()
         startTimeout = nil
@@ -122,6 +140,7 @@ final class CaptionPiP: NSObject {
     }
 
     private func ended() {
+        isStarting = false
         isActive = false
         startTimeout?.cancel()
         startTimeout = nil
@@ -158,14 +177,16 @@ final class CaptionPiP: NSObject {
             originalBelow: true,
             same: { a, b in a.map(transcript.canonical) == b.map(transcript.canonical) })
         let placeholder = rows.isEmpty ? (model.isListening ? tr("Listening…") : tr("Captions appear here when Luka is listening.")) : nil
-        if let drawn, drawn.0 == rows, drawn.1 == placeholder, drawn.2 == statusTag { return }
-        drawn = (rows, placeholder, statusTag)
+        let renderer = layer.sampleBufferRenderer
+        let needsFlush = renderer.status == .failed || renderer.requiresFlushToResumeDecoding
+        let revision = transcript.revision
+        if !needsFlush, let drawn, drawn.0 == rows, drawn.1 == placeholder, drawn.2 == statusTag, drawn.3 == revision { return }
+        drawn = (rows, placeholder, statusTag, revision)
         guard let pixels = Self.draw(rows: rows, placeholder: placeholder, statusTag: statusTag, gutter: gutter,
                                      metrics: metrics, size: size,
                                      name: { model.speakerName($0) }, color: { UIColor(model.speakerColor($0)) }),
               let sample = Self.sampleBuffer(from: pixels) else { return }
-        let renderer = layer.sampleBufferRenderer
-        if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
+        if needsFlush {
             renderer.flush()
         }
         renderer.enqueue(sample)
@@ -296,7 +317,10 @@ extension CaptionPiP: AVPictureInPictureControllerDelegate {
         _ controller: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping @Sendable (Bool) -> Void
     ) {
-        Task { @MainActor in completionHandler(true) }
+        Task { @MainActor in
+            if let model { model.selectedID = model.transcript.id }
+            completionHandler(true)
+        }
     }
 }
 
