@@ -9,6 +9,7 @@ struct TranscriptScroll: View {
     let onSpeaker: (SpeakerID) -> Void
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var following = true
+    @State private var editingLineID: Int?
 
     var body: some View {
         ZStack {
@@ -21,13 +22,26 @@ struct TranscriptScroll: View {
                         let provisional = isLive ? transcript.provisional : nil
                         let joins = joinsLastTurn(provisional)
                         let lastTurn = transcript.turns.last?.id
+                        let canEdit = !isLive || !model.isListening
                         ForEach(transcript.turns) { turn in
-                            TurnView(transcript: transcript, turn: turn,
-                                     live: joins && turn.id == lastTurn ? provisional : nil, onSpeaker: onSpeaker)
+                            TurnView(
+                                transcript: transcript,
+                                turn: turn,
+                                live: joins && turn.id == lastTurn ? provisional : nil,
+                                canEdit: canEdit,
+                                onSpeaker: onSpeaker,
+                                onEditLine: { editingLineID = $0 }
+                            )
                         }
                         if let p = provisional, !joins {
-                            TurnView(transcript: transcript, turn: Turn(speaker: p.speaker.map(transcript.canonical), lines: []),
-                                     live: p, onSpeaker: onSpeaker)
+                            TurnView(
+                                transcript: transcript,
+                                turn: Turn(speaker: p.speaker.map(transcript.canonical), lines: []),
+                                live: p,
+                                canEdit: false,
+                                onSpeaker: onSpeaker,
+                                onEditLine: { _ in }
+                            )
                         }
                     }
                     .padding(.horizontal, 20)
@@ -44,7 +58,9 @@ struct TranscriptScroll: View {
                 } action: { _, atBottom in
                     following = atBottom
                 }
+                .onChange(of: transcript.updatedAt) { followIfNeeded() }
                 .onChange(of: transcript.lines.last?.translatedText.count) { followIfNeeded() }
+                .onChange(of: transcript.lines.last?.original.count) { followIfNeeded() }
                 .onChange(of: transcript.lines.count) { followIfNeeded() }
                 .onChange(of: transcript.provisional?.text) { followIfNeeded() }
                 .overlay(alignment: .bottomTrailing) {
@@ -70,6 +86,14 @@ struct TranscriptScroll: View {
         }
         .animation(.smooth, value: transcript.isEmpty)
         .animation(.smooth, value: following)
+        .sheet(item: Binding(
+            get: { editingLineID.map { LineRef(id: $0) } },
+            set: { editingLineID = $0?.id }
+        )) { ref in
+            if let line = transcript.lines.first(where: { $0.id == ref.id }) {
+                EditLineSheet(transcript: transcript, line: line)
+            }
+        }
     }
 
     private func joinsLastTurn(_ p: Provisional?) -> Bool {
@@ -83,13 +107,19 @@ struct TranscriptScroll: View {
     }
 }
 
+private struct LineRef: Identifiable {
+    let id: Int
+}
+
 struct TurnView: View {
     @Environment(PhoneModel.self) private var model
     let transcript: Transcript
     let turn: Turn
     /// Words still being recognized, when they belong to this turn.
     let live: Provisional?
+    let canEdit: Bool
     let onSpeaker: (SpeakerID) -> Void
+    let onEditLine: (Int) -> Void
 
     var body: some View {
         let size = model.transcriptFontSize
@@ -104,6 +134,7 @@ struct TurnView: View {
                                 .foregroundStyle(model.speakerColor(speaker, in: transcript))
                                 .lineLimit(1)
                         }
+                        .padding(.vertical, 4)
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -122,10 +153,22 @@ struct TurnView: View {
                              provisional: liveJoinsLine && line.id == turn.lines.last?.id ? live : nil)
                         .contextMenu {
                             Button(tr("Copy"), systemImage: "doc.on.doc") {
-                                UIPasteboard.general.string = [line.translatedText, line.original].filter { !$0.isEmpty }.joined(separator: "\n")
+                                let parts = model.showsOriginal
+                                    ? [line.translatedText, line.original]
+                                    : [line.primary]
+                                UIPasteboard.general.string = parts.filter { !$0.isEmpty }.joined(separator: "\n")
+                                model.show(tr("Copied"))
+                            }
+                            if canEdit {
+                                Button(tr("Edit Line"), systemImage: "pencil") {
+                                    onEditLine(line.id)
+                                }
                             }
                             Button(tr("Delete Line"), systemImage: "trash", role: .destructive) {
-                                withAnimation(.smooth) { transcript.delete(line: line.id) }
+                                withAnimation(.smooth) {
+                                    transcript.delete(line: line.id)
+                                    model.store.save(transcript)
+                                }
                             }
                         }
                 }
@@ -177,13 +220,76 @@ struct LineView: View {
                         .foregroundStyle(.tertiary)
                 }
             } else {
-                Text("\(Text(line.original))\(Text(live.isEmpty ? "" : " " + live).foregroundStyle(.tertiary))")
+                Text("\(Text(line.original))\(Text(live.isEmpty ? "" : (line.original.isEmpty ? live : " " + live)).foregroundStyle(.tertiary))")
                     .font(.system(size: size))
             }
         }
         .lineSpacing(size * 0.16)
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)
+    }
+}
+
+private struct EditLineSheet: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let transcript: Transcript
+    let line: Line
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if line.expectsTranslation {
+                    Section(tr("Translation")) {
+                        if line.extraTranslations?.isEmpty ?? true {
+                            TextField(tr("Translation"), text: Binding(
+                                get: { currentLine?.translation ?? "" },
+                                set: { transcript.edit(line: line.id, translation: $0) }
+                            ), axis: .vertical)
+                            .lineLimit(2...8)
+                        } else {
+                            ForEach(currentLine?.translations ?? [], id: \.language) { item in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    if let code = item.language {
+                                        Text(Languages.name(code, in: Localizer.shared.locale))
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    TextField(tr("Translation"), text: Binding(
+                                        get: { currentLine?.translations.first(where: { $0.language == item.language })?.text ?? "" },
+                                        set: { transcript.edit(line: line.id, translation: $0, language: item.language) }
+                                    ), axis: .vertical)
+                                    .lineLimit(2...8)
+                                }
+                            }
+                        }
+                    }
+                }
+                Section(tr("Original")) {
+                    TextField(tr("Original"), text: Binding(
+                        get: { currentLine?.original ?? "" },
+                        set: { transcript.edit(line: line.id, original: $0) }
+                    ), axis: .vertical)
+                    .lineLimit(2...8)
+                }
+            }
+            .navigationTitle(tr("Edit Line"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(tr("Done")) {
+                        model.store.save(transcript)
+                        dismiss()
+                    }
+                }
+            }
+            .onDisappear { model.store.save(transcript) }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var currentLine: Line? {
+        transcript.lines.first(where: { $0.id == line.id })
     }
 }
 

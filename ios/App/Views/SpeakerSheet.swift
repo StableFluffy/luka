@@ -21,24 +21,27 @@ struct SpeakerSheet: View {
                             .focused($focused)
                             .submitLabel(.done)
                             .onSubmit { save() }
-                        HStack(spacing: 12) {
+                        HStack(spacing: 4) {
                             ForEach(SpeakerPalette.colors.indices, id: \.self) { i in
                                 Button { withAnimation(.smooth) { transcript.recolor(id, to: i) } } label: {
                                     Circle()
                                         .fill(SpeakerPalette.colors[i])
-                                        .frame(width: 28, height: 28)
+                                        .frame(width: 26, height: 26)
                                         .overlay {
                                             if i == speaker.colorIndex {
                                                 Circle().strokeBorder(.white, lineWidth: 2.5).padding(4)
                                             }
                                         }
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 36)
+                                        .contentShape(.rect)
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(Text(verbatim: "\(i + 1)"))
                                 .accessibilityAddTraits(i == speaker.colorIndex ? .isSelected : [])
                             }
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 2)
                     }
 
                     let others = transcript.visibleSpeakers.filter { $0.id != speaker.id }
@@ -72,6 +75,7 @@ struct SpeakerSheet: View {
                 }
             }
             .onAppear { focused = true }
+            .onDisappear { model.store.save(transcript) }
         }
         .presentationDetents([.medium, .large])
     }

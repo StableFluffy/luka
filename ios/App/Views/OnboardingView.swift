@@ -9,6 +9,10 @@ struct OnboardingView: View {
     @State private var problem: String?
     @FocusState private var focused: Bool
 
+    private var trimmedKey: String {
+        key.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
@@ -37,6 +41,7 @@ struct OnboardingView: View {
                             .focused($focused)
                             .submitLabel(.go)
                             .onSubmit(connect)
+                            .onChange(of: key) { problem = nil }
                         if key.isEmpty {
                             Button {
                                 key = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -44,6 +49,15 @@ struct OnboardingView: View {
                                 Image(systemName: "doc.on.clipboard")
                             }
                             .accessibilityLabel(tr("Paste"))
+                        } else {
+                            Button {
+                                key = ""
+                                problem = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .accessibilityLabel(tr("Clear key"))
                         }
                     }
                     .padding(.horizontal, 14)
@@ -72,7 +86,7 @@ struct OnboardingView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || checking)
+                .disabled(trimmedKey.isEmpty || checking)
 
                 Link(tr("Get a key at console.soniox.com"), destination: URL(string: "https://console.soniox.com")!)
                     .font(.subheadline)
@@ -90,7 +104,7 @@ struct OnboardingView: View {
     }
 
     private func connect() {
-        let candidate = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = trimmedKey
         guard !candidate.isEmpty, !checking else { return }
         checking = true
         problem = nil
@@ -98,9 +112,13 @@ struct OnboardingView: View {
             let result = await model.submitKey(candidate)
             checking = false
             switch result {
-            case .region: focused = false
-            case .invalid: problem = tr("Soniox doesn’t recognize this key.")
-            case .unreachable: focused = false
+            case .region:
+                focused = false
+            case .invalid:
+                problem = tr("Soniox doesn’t recognize this key.")
+            case .unreachable:
+                focused = false
+                model.show(tr("Offline — key wasn’t verified yet."))
             }
         }
     }

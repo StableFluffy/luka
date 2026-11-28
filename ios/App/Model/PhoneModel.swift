@@ -9,12 +9,17 @@ import UIKit
 @MainActor
 @Observable
 final class PhoneModel {
+    enum ErrorAction: Equatable {
+        case openSystemSettings, openAppSettings, retry
+    }
+
     let store = SessionStore()
     @ObservationIgnored let engine: ListeningEngine
     @ObservationIgnored let microphone = PhoneMicrophone()
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var autosave: Timer?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
+    @ObservationIgnored private var resumeAfterInterruption = false
     /// The microphone's samples arrive on an audio thread in whatever block size the hardware
     /// likes; the mixer turns them into the 100 ms chunks the engine expects.
     @ObservationIgnored private let mixer = AudioMixer()
@@ -27,6 +32,12 @@ final class PhoneModel {
     /// The session on screen.
     var selectedID: UUID?
     var notice: String?
+    /// Tracks whether the current `.error` came from denied microphone access.
+    private var lastErrorWasMicDenied = false
+
+    var isShowingCaptions = false {
+        didSet { updateIdleTimer() }
+    }
 
     var languages: LanguageSettings {
         didSet { languagesChanged(from: oldValue) }
@@ -35,6 +46,12 @@ final class PhoneModel {
     var transcriptFontSize: Double { didSet { defaults.set(transcriptFontSize, forKey: "transcriptFontSize") } }
     var captionFontSize: Double { didSet { defaults.set(captionFontSize, forKey: "captionFontSize") } }
     var captionShowsOriginal: Bool { didSet { defaults.set(captionShowsOriginal, forKey: "captionShowsOriginal") } }
+    /// In three-way mode, the one translation captions show; empty shows them all.
+    var captionLanguage: String { didSet { defaults.set(captionLanguage, forKey: "captionLanguage") } }
+    /// `captionLanguage` when it applies: three-way mode, and still one of its languages.
+    var captionLanguageFilter: String? {
+        languages.mode == .threeWay && languages.sessionConfig.threeWayLanguages.contains(captionLanguage) ? captionLanguage : nil
+    }
 
     static let transcriptFontRange = 13.0...30.0
     static let captionFontRange = 20.0...72.0
@@ -52,16 +69,52 @@ final class PhoneModel {
         transcriptFontSize = d.object(forKey: "transcriptFontSize") as? Double ?? 17
         captionFontSize = d.object(forKey: "captionFontSize") as? Double ?? 34
         captionShowsOriginal = d.bool(forKey: "captionShowsOriginal")
+        captionLanguage = d.string(forKey: "captionLanguage") ?? ""
 
         engine.config = { [weak self] in
             (self?.languages ?? LanguageSettings.defaults(preferred: "en")).sessionConfig
         }
-        engine.startCapture = { [weak self] in try await self?.microphone.start() }
+        engine.startCapture = { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.microphone.start()
+            } catch let error as PhoneMicrophone.CaptureError where error == .denied {
+                self.lastErrorWasMicDenied = true
+                throw error
+            }
+        }
         engine.stopCapture = { [weak self] in self?.microphone.stop() }
+        engine.onStatusChange = { [weak self] status in
+            guard let self else { return }
+            if case .error = status {} else { self.lastErrorWasMicDenied = false }
+            self.updateIdleTimer()
+            CaptionPiP.shared.statusChanged()
+        }
         engine.onRegionChange = { [weak self] in self?.defaults.set($0.rawValue, forKey: "region") }
         engine.onNotice = { [weak self] in self?.show($0) }
+
         // The mixer is thread-safe: samples go in on the audio thread, in order.
         microphone.onSamples = { [mixer] samples in mixer.push(samples, fromMic: true) }
+        microphone.onInterruptionBegan = { [weak self] in
+            Task { @MainActor in
+                guard let self, self.isListening else { return }
+                self.resumeAfterInterruption = true
+                self.engine.pause()
+            }
+        }
+        microphone.onInterruptionEnded = { [weak self] in
+            Task { @MainActor in
+                guard let self, self.resumeAfterInterruption else { return }
+                self.resumeAfterInterruption = false
+                self.startListening()
+            }
+        }
+        microphone.onFailure = { [weak self] error in
+            Task { @MainActor in
+                self?.resumeAfterInterruption = false
+                self?.engine.captureFailed(error)
+            }
+        }
         mixer.onChunk = { [weak self] data, level in
             Task { @MainActor in self?.engine.heard(data, level: level) }
         }
@@ -111,6 +164,13 @@ final class PhoneModel {
     var level: Float { engine.level }
     var startedAt: Date? { engine.startedAt }
 
+    var errorAction: ErrorAction? {
+        guard case .error = status else { return nil }
+        if lastErrorWasMicDenied { return .openSystemSettings }
+        if keyState == .invalid { return .openAppSettings }
+        return .retry
+    }
+
     var selectedTranscript: Transcript? {
         guard let id = selectedID else { return nil }
         return id == transcript.id ? transcript : store.transcript(id)
@@ -122,16 +182,24 @@ final class PhoneModel {
 
     /// The Listen button: start, pause or resume.
     func toggleListening() {
+        resumeAfterInterruption = false
         if engine.isListening {
             engine.pause()
         } else {
-            mixer.reset(mixing: false)
-            engine.start()
+            startListening()
         }
+    }
+
+    func startListening() {
+        resumeAfterInterruption = false
+        lastErrorWasMicDenied = false
+        mixer.reset(mixing: false)
+        engine.start()
     }
 
     /// Stops listening and saves. Starting again continues the same session.
     func endSession() {
+        resumeAfterInterruption = false
         engine.stop()
         store.save(transcript)
     }
@@ -147,7 +215,7 @@ final class PhoneModel {
         rememberLive()
     }
 
-    /// Makes an older session the live one, to listen into it again.
+    /// Makes an older session the live one and starts listening into it, matching Mac.
     func continueSession(_ t: Transcript) {
         if t.id != transcript.id {
             endSession()
@@ -156,6 +224,7 @@ final class PhoneModel {
         }
         selectedID = t.id
         rememberLive()
+        startListening()
     }
 
     func deleteSession(_ id: UUID) {
@@ -167,6 +236,11 @@ final class PhoneModel {
         }
         store.delete(id)
         if selectedID == id { selectedID = transcript.id }
+    }
+
+    func removeAPIKey() {
+        endSession()
+        apiKey = ""
     }
 
     func saveLive() {
@@ -181,6 +255,12 @@ final class PhoneModel {
         defaults.set(transcript.id.uuidString, forKey: "liveSession")
     }
 
+    private func updateIdleTimer() {
+        // Keep the screen awake during full-screen captions or active listening; let it sleep when paused or quiet.
+        let keepAwake = isShowingCaptions || [.live, .connecting, .reconnecting].contains(status)
+        UIApplication.shared.isIdleTimerDisabled = keepAwake
+    }
+
     // MARK: Settings
 
     private func languagesChanged(from old: LanguageSettings) {
@@ -193,8 +273,9 @@ final class PhoneModel {
     }
 
     func submitKey(_ key: String) async -> KeyCheck.Result {
-        let result = await engine.submitKey(key)
-        if result != .invalid { Keychain.save(key) }
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = await engine.submitKey(trimmed)
+        if result != .invalid { Keychain.save(trimmed) }
         return result
     }
 
@@ -215,9 +296,11 @@ final class PhoneModel {
     }
 
     static func defaultTitle(_ t: Transcript) -> String {
-        t.hasStarted
-            ? t.createdAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Localizer.shared.locale))
-            : tr("New Session")
+        t.hasStarted ? defaultTitle(t.createdAt) : tr("New Session")
+    }
+
+    static func defaultTitle(_ date: Date) -> String {
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Localizer.shared.locale))
     }
 
     func speakerName(_ id: SpeakerID?, in t: Transcript? = nil) -> String {
@@ -271,6 +354,14 @@ extension ListeningEngine.Status {
         case .reconnecting: tr("Reconnecting…")
         case .standby: tr("Waiting for sound")
         case .error(let message): message
+        }
+    }
+
+    var dotColor: Color {
+        switch self {
+        case .live: .red
+        case .connecting, .reconnecting, .error: .orange
+        case .standby, .paused, .idle: .secondary
         }
     }
 }

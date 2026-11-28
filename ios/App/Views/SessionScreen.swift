@@ -5,12 +5,14 @@ import SwiftUI
 struct SessionScreen: View {
     @Environment(PhoneModel.self) private var model
     let transcript: Transcript
+    @Binding var showsSettings: Bool
     @State private var showsLanguages = false
     @State private var showsCaptions = false
     @State private var editingSpeaker: SpeakerRef?
     @State private var renaming = false
     @State private var newTitle = ""
     @State private var confirmingDelete = false
+    @State private var pip = CaptionPiP.shared
 
     private var isLive: Bool { model.isLive(transcript) }
 
@@ -18,7 +20,7 @@ struct SessionScreen: View {
         TranscriptScroll(transcript: transcript, isLive: isLive) { editingSpeaker = SpeakerRef(id: $0) }
             .safeAreaInset(edge: .bottom) {
                 if isLive {
-                    ControlBar(showsLanguages: $showsLanguages, showsCaptions: $showsCaptions)
+                    ControlBar(showsLanguages: $showsLanguages, showsCaptions: $showsCaptions, showsSettings: $showsSettings)
                 } else {
                     ArchivedBar(transcript: transcript)
                 }
@@ -31,6 +33,7 @@ struct SessionScreen: View {
                 SpeakerSheet(transcript: transcript, id: ref.id)
             }
             .fullScreenCover(isPresented: $showsCaptions) { CaptionsScreen() }
+            .onChange(of: showsCaptions) { _, showing in model.isShowingCaptions = showing }
             .alert(tr("Rename…"), isPresented: $renaming) {
                 TextField(tr("Title"), text: $newTitle)
                 Button(tr("Save")) {
@@ -40,7 +43,10 @@ struct SessionScreen: View {
                 }
                 Button(tr("Cancel"), role: .cancel) {}
             }
-            .onDisappear { if !isLive { model.store.save(transcript) } }
+            .onDisappear {
+                model.isShowingCaptions = false
+                if !isLive { model.store.save(transcript) }
+            }
             #if DEBUG
             .onAppear {
                 guard isLive else { return }
@@ -81,14 +87,25 @@ struct SessionScreen: View {
                             Label(tr("Speakers"), systemImage: "person.2")
                         }
                     }
+                    if isLive, CaptionPiP.isSupported {
+                        Button(tr("Captions over other apps"), systemImage: pip.isActive ? "pip.exit" : "pip.enter") {
+                            pip.toggle()
+                        }
+                    }
                 }
                 Section {
-                    if isLive, transcript.hasStarted {
-                        Button(tr("Finish Session"), systemImage: "checkmark.circle") {
+                    if transcript.hasStarted || !isLive {
+                        Button(tr("New Session"), systemImage: "square.and.pencil") {
                             withAnimation(.smooth) { model.newSession() }
                         }
                     }
+                    Button(tr("Settings"), systemImage: "gearshape") {
+                        showsSettings = true
+                    }
+                }
+                Section {
                     Button(tr("Delete…"), systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                        .disabled(transcript.lines.isEmpty && isLive)
                 }
             } label: {
                 Label(tr("More"), systemImage: "ellipsis.circle")
@@ -107,30 +124,54 @@ struct SpeakerRef: Identifiable {
     let id: SpeakerID
 }
 
-/// The bottom of a saved session: listen into it again.
+/// The bottom of a saved session: pick it back up, return to the live one, or start fresh.
 private struct ArchivedBar: View {
     @Environment(PhoneModel.self) private var model
     let transcript: Transcript
 
     var body: some View {
-        HStack(spacing: 12) {
-            if model.isListening {
-                Button { withAnimation(.smooth) { model.selectedID = model.transcript.id } } label: {
-                    Label(tr("Back to Live Session"), systemImage: "dot.radiowaves.left.and.right")
-                        .frame(maxWidth: .infinity)
+        LukaGlassContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                if model.isListening {
+                    Button { withAnimation(.smooth) { model.selectedID = model.transcript.id } } label: {
+                        Label(tr("Back to Live Session"), systemImage: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 20)
+                            .frame(height: 50)
+                            .contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.white)
+                    .lukaGlass(.regular.tint(.red).interactive(), in: .capsule)
+                } else {
+                    Button { withAnimation(.smooth) { model.continueSession(transcript) } } label: {
+                        Label(tr("Continue"), systemImage: "mic.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 20)
+                            .frame(height: 50)
+                            .contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.white)
+                    .lukaGlass(.regular.tint(.accentColor).interactive(), in: .capsule)
+
+                    Button { withAnimation(.smooth) { model.newSession() } } label: {
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 18, weight: .medium))
+                            .frame(width: 50, height: 50)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .lukaGlass(.regular.interactive(), in: .circle)
+                    .accessibilityLabel(tr("New Session"))
                 }
-                .buttonStyle(.bordered)
-            } else {
-                Button { withAnimation(.smooth) { model.continueSession(transcript) } } label: {
-                    Label(tr("Continue"), systemImage: "play.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
             }
         }
-        .controlSize(.large)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(.bar)
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
     }
 }

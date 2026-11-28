@@ -17,40 +17,43 @@ struct LukaPhoneApp: App {
 
 struct RootView: View {
     @Environment(PhoneModel.self) private var model
+    @State private var localizer = Localizer.shared
+    @State private var showsSettings = false
 
     var body: some View {
         ZStack {
             if model.hasKey {
-                MainView()
+                MainView(showsSettings: $showsSettings)
                     .transition(.opacity)
             } else {
                 OnboardingView()
                     .transition(.opacity)
             }
         }
+        .id(localizer.language)
         .animation(.smooth, value: model.hasKey)
+        .sheet(isPresented: $showsSettings) {
+            SettingsScreen()
+        }
         .overlay(alignment: .top) { NoticeBanner() }
     }
 }
 
 struct MainView: View {
     @Environment(PhoneModel.self) private var model
+    @Binding var showsSettings: Bool
     @State private var column = NavigationSplitViewColumn.detail
-    @State private var showsSettings = false
 
     var body: some View {
         NavigationSplitView(preferredCompactColumn: $column) {
-            SessionList(showsSettings: $showsSettings)
+            SessionList(column: $column, showsSettings: $showsSettings)
         } detail: {
             if let t = model.selectedTranscript {
-                SessionScreen(transcript: t)
+                SessionScreen(transcript: t, showsSettings: $showsSettings)
                     .id(t.id)
             } else {
                 ContentUnavailableView(tr("No Session"), systemImage: "text.bubble")
             }
-        }
-        .sheet(isPresented: $showsSettings) {
-            SettingsScreen()
         }
         #if DEBUG
         .onAppear {

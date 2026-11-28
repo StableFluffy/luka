@@ -21,9 +21,13 @@ final class CaptionPiP: NSObject {
     @ObservationIgnored private let host = UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 8))
     @ObservationIgnored private var controller: AVPictureInPictureController?
     @ObservationIgnored private var possible: NSKeyValueObservation?
+    @ObservationIgnored private var startTimeout: Task<Void, Never>?
     @ObservationIgnored private var refresh: Timer?
+    /// Thread-safe mirror of `!model.isListening` for `AVPictureInPictureSampleBufferPlaybackDelegate`.
+    @ObservationIgnored nonisolated private let playbackLock = NSLock()
+    @ObservationIgnored nonisolated(unsafe) private var _isPlaybackPaused = true
     /// What the last frame showed, to skip drawing the same frame again.
-    @ObservationIgnored private var drawn: ([CaptionRow], String?)?
+    @ObservationIgnored private var drawn: ([CaptionRow], String?, String?)?
 
     /// Wide, like a caption strip. PiP keeps the frame's aspect ratio.
     private static let frameSize = CGSize(width: 1280, height: 480)
@@ -42,9 +46,20 @@ final class CaptionPiP: NSObject {
         if isActive { controller?.stopPictureInPicture() } else { start() }
     }
 
+    /// Notifies PiP when listening pauses/resumes so the PiP play/pause button and status badge stay accurate.
+    func statusChanged() {
+        let paused = !(model?.isListening ?? false)
+        playbackLock.withLock { _isPlaybackPaused = paused }
+        controller?.invalidatePlaybackState()
+        if isActive { render() }
+    }
+
     /// Must follow a tap: App Review rejects Picture in Picture that starts on its own.
     private func start() {
-        guard Self.isSupported else { return }
+        guard Self.isSupported else {
+            model?.show(tr("Picture in Picture couldn’t start."))
+            return
+        }
         // Picture in Picture needs an active audio session; the microphone may already have one.
         let session = AVAudioSession.sharedInstance()
         if session.category != .playAndRecord {
@@ -68,6 +83,10 @@ final class CaptionPiP: NSObject {
             self.controller = controller
         }
         guard let controller else { return }
+        let paused = !(model?.isListening ?? false)
+        playbackLock.withLock { _isPlaybackPaused = paused }
+        controller.invalidatePlaybackState()
+        startTimeout?.cancel()
         if controller.isPictureInPicturePossible {
             controller.startPictureInPicture()
         } else {
@@ -76,28 +95,44 @@ final class CaptionPiP: NSObject {
                 guard controller.isPictureInPicturePossible else { return }
                 Task { @MainActor in
                     self?.possible = nil
+                    self?.startTimeout?.cancel()
                     controller.startPictureInPicture()
                 }
+            }
+            // Don't leave the audio session pinned open if PiP is disabled in system settings or unsupported at runtime.
+            startTimeout = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, !Task.isCancelled, !self.isActive else { return }
+                self.ended()
+                self.model?.show(tr("Picture in Picture couldn’t start."))
             }
         }
     }
 
     private func began() {
         isActive = true
+        startTimeout?.cancel()
+        startTimeout = nil
         refresh?.invalidate()
         refresh = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.render() }
         }
+        controller?.invalidatePlaybackState()
         AudioLog.write("caption PiP started")
     }
 
     private func ended() {
         isActive = false
+        startTimeout?.cancel()
+        startTimeout = nil
         refresh?.invalidate()
         refresh = nil
         possible = nil
         host.removeFromSuperview()
         model?.microphone.keepsSessionActive = false
+        if model?.isListening != true {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
         AudioLog.write("caption PiP stopped")
     }
 
@@ -112,25 +147,39 @@ final class CaptionPiP: NSObject {
         let gutter = names.isEmpty ? 0 : CaptionLayout.labelWidth(names, metrics: metrics, limit: size.width * 0.22)
         let padding = metrics.horizontalPadding
         let textWidth = size.width - padding * 2 - (gutter > 0 ? gutter + metrics.gutterSpacing : 0) - 4
-        let dual = model.captionShowsOriginal
+        let language = model.captionLanguageFilter
+        let dual = model.captionShowsOriginal || language != nil
+        let statusTag = Self.statusBadge(for: model.status)
+        let topReserve: CGFloat = statusTag == nil ? 0 : 48
         let rows = CaptionLayout.rows(
-            CaptionLayout.blocks(from: transcript, dual: dual, limit: 12),
+            CaptionLayout.blocks(from: transcript, dual: dual, language: language, limit: 12),
             width: textWidth, metrics: metrics, dual: dual,
-            budget: size.height - metrics.verticalPadding * 2,
+            budget: size.height - metrics.verticalPadding * 2 - topReserve,
             originalBelow: true,
             same: { a, b in a.map(transcript.canonical) == b.map(transcript.canonical) })
         let placeholder = rows.isEmpty ? (model.isListening ? tr("Listening…") : tr("Captions appear here when Luka is listening.")) : nil
-        if let drawn, drawn.0 == rows, drawn.1 == placeholder { return }
-        drawn = (rows, placeholder)
-        guard let pixels = Self.draw(rows: rows, placeholder: placeholder, gutter: gutter, metrics: metrics, size: size,
+        if let drawn, drawn.0 == rows, drawn.1 == placeholder, drawn.2 == statusTag { return }
+        drawn = (rows, placeholder, statusTag)
+        guard let pixels = Self.draw(rows: rows, placeholder: placeholder, statusTag: statusTag, gutter: gutter,
+                                     metrics: metrics, size: size,
                                      name: { model.speakerName($0) }, color: { UIColor(model.speakerColor($0)) }),
               let sample = Self.sampleBuffer(from: pixels) else { return }
         let renderer = layer.sampleBufferRenderer
-        if renderer.status == .failed { renderer.flush() }
+        if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
+            renderer.flush()
+        }
         renderer.enqueue(sample)
     }
 
-    private static func draw(rows: [CaptionRow], placeholder: String?, gutter: CGFloat, metrics: CaptionMetrics, size: CGSize,
+    private static func statusBadge(for status: ListeningEngine.Status) -> String? {
+        switch status {
+        case .live, .idle: nil
+        case .paused, .standby, .connecting, .reconnecting, .error: status.label
+        }
+    }
+
+    private static func draw(rows: [CaptionRow], placeholder: String?, statusTag: String?, gutter: CGFloat,
+                             metrics: CaptionMetrics, size: CGSize,
                              name: (SpeakerID) -> String, color: (SpeakerID) -> UIColor) -> CVPixelBuffer? {
         var buffer: CVPixelBuffer?
         let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
@@ -152,6 +201,22 @@ final class CaptionPiP: NSObject {
         context.fill(CGRect(origin: .zero, size: size))
 
         let left = metrics.horizontalPadding
+        if let statusTag {
+            let badgeFont = UIFont.systemFont(ofSize: 26, weight: .semibold)
+            let attr = NSAttributedString(string: statusTag, attributes: [
+                .font: badgeFont, .foregroundColor: UIColor(white: 1, alpha: 0.72),
+            ])
+            let textSize = attr.size()
+            let pillWidth = min(textSize.width + 32, size.width - left * 2)
+            let pillRect = CGRect(x: left, y: 18, width: pillWidth, height: 40)
+            let path = UIBezierPath(roundedRect: pillRect, cornerRadius: 20)
+            UIColor(white: 1, alpha: 0.14).setFill()
+            path.fill()
+            attr.draw(with: CGRect(x: pillRect.minX + 16, y: pillRect.minY + (pillRect.height - textSize.height) / 2,
+                                   width: pillRect.width - 32, height: textSize.height),
+                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        }
+
         if let placeholder {
             let font = UIFont.systemFont(ofSize: metrics.fontSize * 0.7, weight: .medium)
             let text = NSAttributedString(string: placeholder, attributes: [.font: font, .foregroundColor: UIColor(white: 1, alpha: 0.55)])
@@ -226,17 +291,33 @@ extension CaptionPiP: AVPictureInPictureControllerDelegate {
             model?.show(tr("Picture in Picture couldn’t start."))
         }
     }
+
+    nonisolated func pictureInPictureController(
+        _ controller: AVPictureInPictureController,
+        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping @Sendable (Bool) -> Void
+    ) {
+        Task { @MainActor in completionHandler(true) }
+    }
 }
 
-/// Live captions: no timeline, never paused, nothing to skip.
+/// Live captions: no timeline, nothing to skip; play/pause toggles listening right from the PiP window.
 extension CaptionPiP: AVPictureInPictureSampleBufferPlaybackDelegate {
-    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {}
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
+        Task { @MainActor in
+            guard let model else { return }
+            if playing != model.isListening {
+                model.toggleListening()
+            }
+        }
+    }
 
     nonisolated func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
         CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
     }
 
-    nonisolated func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool { false }
+    nonisolated func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {
+        playbackLock.withLock { _isPlaybackPaused }
+    }
 
     nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
 

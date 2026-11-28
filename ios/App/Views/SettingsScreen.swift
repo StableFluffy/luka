@@ -4,19 +4,88 @@ import SwiftUI
 struct SettingsScreen: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
+    @State private var localizer = Localizer.shared
+    @State private var draftKey = ""
+    @State private var savingKey = false
+    @State private var keyProblem: String?
+    @State private var confirmingRemoveKey = false
+
+    private var trimmedDraft: String {
+        draftKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var keyHasChanged: Bool {
+        !trimmedDraft.isEmpty && trimmedDraft != model.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var body: some View {
         @Bindable var model = model
         NavigationStack {
             Form {
                 Section {
-                    SecureField(tr("API key"), text: $model.apiKey)
-                        .textContentType(.password)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    KeyStatusRow()
+                    HStack(spacing: 8) {
+                        SecureField(tr("API key"), text: $draftKey)
+                            .textContentType(.password)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .submitLabel(.done)
+                            .onSubmit(saveKey)
+                            .onChange(of: draftKey) { keyProblem = nil }
+                        if draftKey.isEmpty {
+                            Button {
+                                draftKey = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            } label: {
+                                Image(systemName: "doc.on.clipboard")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(tr("Paste"))
+                        } else {
+                            Button {
+                                draftKey = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(tr("Clear key"))
+                        }
+                    }
+
+                    if keyHasChanged {
+                        Button(action: saveKey) {
+                            HStack {
+                                Text(tr("Save Key"))
+                                Spacer()
+                                if savingKey { ProgressView() }
+                            }
+                        }
+                        .disabled(savingKey)
+                    }
+
+                    if let keyProblem {
+                        Label(keyProblem, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    } else {
+                        KeyStatusRow()
+                    }
+
+                    LabeledContent(tr("Model"), value: SessionConfig.model)
                     Link(tr("Get a key at console.soniox.com"), destination: URL(string: "https://console.soniox.com")!)
+
+                    if model.hasKey {
+                        Button(tr("Remove API Key"), role: .destructive) {
+                            confirmingRemoveKey = true
+                        }
+                        .confirmationDialog(tr("Remove API key?"), isPresented: $confirmingRemoveKey, titleVisibility: .visible) {
+                            Button(tr("Remove"), role: .destructive) {
+                                model.removeAPIKey()
+                                dismiss()
+                            }
+                        } message: {
+                            Text(tr("You’ll need to enter an API key again to listen."))
+                        }
+                    }
                 } header: {
                     Text(verbatim: "Soniox")
                 }
@@ -39,11 +108,25 @@ struct SettingsScreen: View {
                     Stepper(value: $model.captionFontSize, in: PhoneModel.captionFontRange, step: 2) {
                         LabeledContent(tr("Text size"), value: "\(Int(model.captionFontSize))")
                     }
+                    if model.languages.mode == .threeWay {
+                        Picker(tr("Three-way translation"), selection: $model.captionLanguage) {
+                            Text(tr("All")).tag("")
+                            let codes = model.languages.sessionConfig.threeWayLanguages
+                            ForEach(codes, id: \.self) {
+                                Text(Languages.name($0, in: Localizer.shared.locale)).tag($0)
+                            }
+                            if !model.captionLanguage.isEmpty, !codes.contains(model.captionLanguage) {
+                                Text(Languages.name(model.captionLanguage, in: Localizer.shared.locale)).tag(model.captionLanguage)
+                            }
+                        }
+                    }
                 }
 
                 Section {
-                    Button(tr("Interface language")) {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    Picker(tr("Interface language"), selection: $localizer.language) {
+                        ForEach(UILanguage.allCases, id: \.self) {
+                            Text(Localizer.displayName($0)).tag($0)
+                        }
                     }
                     LabeledContent(tr("Version"), value: Self.version)
                     let logs = Self.logs
@@ -63,6 +146,28 @@ struct SettingsScreen: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(tr("Done")) { dismiss() }
                 }
+            }
+            .onAppear { draftKey = model.apiKey }
+        }
+    }
+
+    private func saveKey() {
+        let candidate = trimmedDraft
+        guard !candidate.isEmpty, !savingKey else { return }
+        savingKey = true
+        keyProblem = nil
+        Task {
+            let result = await model.submitKey(candidate)
+            savingKey = false
+            switch result {
+            case .region:
+                draftKey = candidate
+                model.show(tr("API key updated"))
+            case .invalid:
+                keyProblem = tr("Soniox doesn’t recognize this key.")
+            case .unreachable:
+                draftKey = candidate
+                model.show(tr("Offline — key wasn’t verified yet."))
             }
         }
     }
@@ -92,8 +197,7 @@ private struct KeyStatusRow: View {
             Label(tr("Key not recognized"), systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
         case .unreachable:
-            Label(tr("not checked, offline"), systemImage: "wifi.slash")
-                .foregroundStyle(.secondary)
+            LabeledContent(tr("Region"), value: "\(model.region.displayName) · \(tr("not checked, offline"))")
         case .idle:
             if model.hasKey {
                 LabeledContent(tr("Region"), value: model.region.displayName)

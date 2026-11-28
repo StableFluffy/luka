@@ -5,21 +5,21 @@ import SwiftUI
 struct LanguageSheet: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Namespace private var modeSelection
 
     var body: some View {
         @Bindable var model = model
         NavigationStack {
             Form {
                 Section {
-                    Picker(tr("Mode"), selection: $model.languages.mode) {
-                        Text(tr("Translate")).tag(TranslationMode.translate)
-                        Text(tr("Two-way")).tag(TranslationMode.twoWay)
-                        Text(tr("Three-way")).tag(TranslationMode.threeWay)
-                        Text(tr("Transcribe")).tag(TranslationMode.transcribe)
+                    HStack(spacing: 8) {
+                        modeTile(.translate, "globe", tr("Translate"))
+                        modeTile(.twoWay, "arrow.left.arrow.right", tr("Two-way"))
+                        modeTile(.threeWay, "point.3.connected.trianglepath.dotted", tr("Three-way"))
+                        modeTile(.transcribe, "text.quote", tr("Transcribe"))
                     }
-                    .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 } footer: {
                     Text(footnote)
                 }
@@ -36,8 +36,29 @@ struct LanguageSheet: View {
                         }
                         .disabled(model.languages.source == "auto")
                     case .twoWay:
-                        LanguageRow(label: tr("Between"), selection: $model.languages.languageA, allowsAuto: false)
-                        LanguageRow(label: tr("and"), selection: $model.languages.languageB, allowsAuto: false)
+                        LanguageRow(label: tr("Between"), selection: Binding(
+                            get: { model.languages.languageA },
+                            set: { next in
+                                if next == model.languages.languageB {
+                                    model.languages.languageB = model.languages.languageA
+                                }
+                                model.languages.languageA = next
+                            }
+                        ), allowsAuto: false)
+                        LanguageRow(label: tr("and"), selection: Binding(
+                            get: { model.languages.languageB },
+                            set: { next in
+                                if next == model.languages.languageA {
+                                    model.languages.languageA = model.languages.languageB
+                                }
+                                model.languages.languageB = next
+                            }
+                        ), allowsAuto: false)
+                        Button(tr("Swap"), systemImage: "arrow.up.arrow.down") {
+                            let a = model.languages.languageA
+                            model.languages.languageA = model.languages.languageB
+                            model.languages.languageB = a
+                        }
                     case .threeWay:
                         LanguageRow(label: tr("Language A"), selection: $model.languages.languageA, allowsAuto: false)
                         LanguageRow(label: tr("Language B"), selection: $model.languages.languageB, allowsAuto: false)
@@ -68,6 +89,36 @@ struct LanguageSheet: View {
         .presentationDetents([.medium, .large])
     }
 
+    private func modeTile(_ mode: TranslationMode, _ symbol: String, _ title: String) -> some View {
+        let selected = model.languages.mode == mode
+        return Button {
+            withAnimation(.smooth(duration: 0.25)) { model.languages.mode = mode }
+        } label: {
+            VStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+            .frame(maxWidth: .infinity)
+            .frame(height: 62)
+            .background {
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary.opacity(0.6))
+                if selected {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.accentColor.gradient)
+                        .matchedGeometryEffect(id: "mode", in: modeSelection)
+                }
+            }
+            .contentShape(.rect(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private var footnote: String {
         switch model.languages.mode {
         case .translate: tr("Speech in any language is translated into one language.")
@@ -85,20 +136,95 @@ private struct LanguageRow: View {
 
     var body: some View {
         let locale = Localizer.shared.locale
-        let languages = Languages.ordered(in: locale)
-        Picker(label, selection: $selection) {
-            if allowsAuto {
-                Label(tr("Detect automatically"), systemImage: "sparkles").tag("auto")
-            }
-            Section {
-                ForEach(languages.prefix(Languages.pinned.count), id: \.self) { Text(Languages.name($0, in: locale)).tag($0) }
-            }
-            Section {
-                ForEach(languages.dropFirst(Languages.pinned.count), id: \.self) { Text(Languages.name($0, in: locale)).tag($0) }
+        NavigationLink {
+            LanguagePickerList(title: label, selection: $selection, allowsAuto: allowsAuto)
+        } label: {
+            HStack {
+                Text(label)
+                Spacer(minLength: 12)
+                if selection == "auto" {
+                    Label(tr("Auto"), systemImage: "sparkles")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(Languages.name(selection, in: locale))
+                        .foregroundStyle(.secondary)
+                }
             }
         }
-        .pickerStyle(.navigationLink)
-        // The separator follows the row's leading edge, not the selected value's icon.
-        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+    }
+}
+
+private struct LanguagePickerList: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    @Binding var selection: String
+    let allowsAuto: Bool
+    @State private var query = ""
+
+    var body: some View {
+        let locale = Localizer.shared.locale
+        let all = Languages.ordered(in: locale)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pinned = Array(all.prefix(Languages.pinned.count))
+        let rest = Array(all.dropFirst(Languages.pinned.count))
+
+        List {
+            if q.isEmpty {
+                if allowsAuto {
+                    Section {
+                        row(code: "auto", name: tr("Detect automatically"), systemImage: "sparkles")
+                    }
+                }
+                Section {
+                    ForEach(pinned, id: \.self) { code in
+                        row(code: code, name: Languages.name(code, in: locale))
+                    }
+                }
+                Section {
+                    ForEach(rest, id: \.self) { code in
+                        row(code: code, name: Languages.name(code, in: locale))
+                    }
+                }
+            } else {
+                let matches = all.filter { code in
+                    Languages.name(code, in: locale).localizedCaseInsensitiveContains(q)
+                        || code.localizedCaseInsensitiveContains(q)
+                }
+                if allowsAuto, tr("Detect automatically").localizedCaseInsensitiveContains(q)
+                    || tr("Auto").localizedCaseInsensitiveContains(q) {
+                    row(code: "auto", name: tr("Detect automatically"), systemImage: "sparkles")
+                }
+                ForEach(matches, id: \.self) { code in
+                    row(code: code, name: Languages.name(code, in: locale))
+                }
+            }
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: tr("Search languages"))
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(code: String, name: String, systemImage: String? = nil) -> some View {
+        Button {
+            selection = code
+            dismiss()
+        } label: {
+            HStack {
+                if let systemImage {
+                    Label(name, systemImage: systemImage)
+                } else {
+                    Text(name)
+                }
+                Spacer()
+                if selection == code {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.tint)
+                }
+            }
+            .foregroundStyle(.primary)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 }

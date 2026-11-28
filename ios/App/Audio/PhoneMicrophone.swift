@@ -4,8 +4,9 @@ import LukaKit
 /// Records the microphone through AVAudioEngine and hands out 16 kHz mono samples.
 ///
 /// The session mixes with other audio, so Luka can listen while something else plays, and keeps
-/// recording in the background. Interruptions (a phone call, Siri) and route changes (AirPods
-/// connecting) stop the engine; it picks up again by itself once they're over.
+/// recording in the background. Interruptions (a phone call, Siri) pause capture through the model
+/// so Soniox doesn't bill during a call, and resume when the interruption ends; route changes
+/// (AirPods connecting or disconnecting) restart the tap in the new format.
 final class PhoneMicrophone: @unchecked Sendable {
     enum CaptureError: LocalizedError {
         case denied, noInput
@@ -21,10 +22,14 @@ final class PhoneMicrophone: @unchecked Sendable {
     private let lock = NSLock()
     private var engine = AVAudioEngine()
     private var running = false
-    private var observers: [NSObjectProtocol] = []
+    private var captureObservers: [NSObjectProtocol] = []
+    private var interruptionObserver: NSObjectProtocol?
 
     /// Called on an audio thread.
     var onSamples: @Sendable ([Int16]) -> Void = { _ in }
+    var onInterruptionBegan: @Sendable () -> Void = {}
+    var onInterruptionEnded: @Sendable () -> Void = {}
+    var onFailure: @Sendable (Error) -> Void = { _ in }
 
     /// Picture in Picture captions need the audio session to stay active after the microphone stops.
     var keepsSessionActive: Bool {
@@ -32,6 +37,34 @@ final class PhoneMicrophone: @unchecked Sendable {
         set { lock.withLock { _keepsSessionActive = newValue } }
     }
     private var _keepsSessionActive = false
+
+    init() {
+        let session = AVAudioSession.sharedInstance()
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: session, queue: nil
+        ) { [weak self] note in
+            guard let self else { return }
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
+                .flatMap(AVAudioSession.InterruptionType.init)
+            switch type {
+            case .began:
+                AudioLog.write("microphone interrupted")
+                self.onInterruptionBegan()
+            case .ended:
+                AudioLog.write("microphone interruption ended")
+                self.onInterruptionEnded()
+            default:
+                break
+            }
+        }
+    }
+
+    deinit {
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
+        }
+        captureObservers.forEach(NotificationCenter.default.removeObserver)
+    }
 
     static func requestAccess() async -> Bool {
         switch AVAudioApplication.shared.recordPermission {
@@ -45,34 +78,49 @@ final class PhoneMicrophone: @unchecked Sendable {
         guard await Self.requestAccess() else { throw CaptureError.denied }
         try lock.withLock {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default,
-                                    options: [.mixWithOthers, .allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker])
+            try configure(session)
             try session.setActive(true)
-            try startEngine()
+            do {
+                try startEngine()
+            } catch {
+                if !_keepsSessionActive {
+                    try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                }
+                throw error
+            }
             running = true
+            observeCaptureLocked()
         }
-        observe()
         AudioLog.write("microphone started: \(AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "?")")
     }
 
     func stop() {
-        let wasRunning = lock.withLock {
-            defer { running = false }
+        let (wasRunning, oldObservers, keepActive) = lock.withLock { () -> (Bool, [NSObjectProtocol], Bool) in
+            let prev = running
+            running = false
             engine.stop()
             engine.inputNode.removeTap(onBus: 0)
-            return running
+            let obs = captureObservers
+            captureObservers.removeAll()
+            return (prev, obs, _keepsSessionActive)
         }
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers.removeAll()
+        oldObservers.forEach(NotificationCenter.default.removeObserver)
         guard wasRunning else { return }
-        if !keepsSessionActive {
+        if !keepActive {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
         AudioLog.write("microphone stopped")
     }
 
+    private func configure(_ session: AVAudioSession) throws {
+        try session.setCategory(
+            .playAndRecord, mode: .default,
+            options: [.mixWithOthers, .allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker])
+    }
+
     /// Installs the tap in the input's current format and starts. Call with the lock held.
     private func startEngine() throws {
+        if engine.isRunning { engine.stop() }
         let input = engine.inputNode
         input.removeTap(onBus: 0)
         let format = input.outputFormat(forBus: 0)
@@ -87,43 +135,57 @@ final class PhoneMicrophone: @unchecked Sendable {
         try engine.start()
     }
 
-    private func restart(_ reason: String) {
-        lock.withLock {
-            guard running else { return }
+    private func restart(_ reason: String, resetEngine: Bool = false) {
+        let failure: Error? = lock.withLock {
+            guard running else { return nil }
             AudioLog.write("restarting microphone: \(reason)")
             engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
+            if resetEngine {
+                engine = AVAudioEngine()
+            }
+            let session = AVAudioSession.sharedInstance()
             do {
-                try AVAudioSession.sharedInstance().setActive(true)
+                if resetEngine { try configure(session) }
+                try session.setActive(true)
                 try startEngine()
+                return nil
             } catch {
                 AudioLog.write("microphone restart failed: \(error.localizedDescription)")
+                running = false
+                return error
             }
+        }
+        if let failure {
+            onFailure(failure)
         }
     }
 
-    private func observe() {
+    /// Must be called with `lock` held.
+    private func observeCaptureLocked() {
         let center = NotificationCenter.default
+        captureObservers.forEach(center.removeObserver)
         let session = AVAudioSession.sharedInstance()
-        observers = [
-            center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil) { [weak self] note in
-                let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
-                if type == .ended { self?.restart("interruption ended") } else { AudioLog.write("microphone interrupted") }
-            },
+        captureObservers = [
             // A new input (AirPods, a wired headset) has its own format; the tap must follow it.
             center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { [weak self] note in
                 guard let self, note.object as? AVAudioEngine === self.lock.withLock({ self.engine }) else { return }
                 self.restart("configuration changed")
             },
-            center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: nil) { [weak self] _ in
+            // AirPods or wired headset disconnecting can stop the engine before a configuration change fires.
+            center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: nil) { [weak self] note in
                 guard let self else { return }
-                // Every audio object is invalid after a reset; start over with a new engine.
-                self.lock.withLock { self.engine = AVAudioEngine() }
-                self.lock.withLock { () -> Void in
-                    guard self.running else { return }
-                    try? session.setCategory(.playAndRecord, mode: .default,
-                                             options: [.mixWithOthers, .allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker])
+                let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)
+                    .flatMap(AVAudioSession.RouteChangeReason.init)
+                guard reason == .oldDeviceUnavailable || reason == .newDeviceAvailable else { return }
+                let needsRestart = self.lock.withLock { self.running && !self.engine.isRunning }
+                if needsRestart {
+                    self.restart("route changed")
                 }
-                self.restart("media services reset")
+            },
+            center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: nil) { [weak self] _ in
+                // Every audio object is invalid after a reset; start over with a new engine.
+                self?.restart("media services reset", resetEngine: true)
             },
         ]
     }
