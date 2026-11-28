@@ -7,12 +7,12 @@ let package = Package(
     platforms: [.macOS(.v15), .iOS(.v18)],
     products: [
         .executable(name: "Luka", targets: ["Luka"]),
-        // The iOS app and its broadcast extension (ios/Luka.xcodeproj) build on this.
+        // The iOS app (ios/Luka.xcodeproj) builds on this.
         .library(name: "LukaKit", targets: ["LukaKit"]),
     ],
     targets: [
         .target(name: "LukaCore"),
-        /// Everything the Mac app, the iOS app and the iOS broadcast extension share:
+        /// Everything the Mac and iOS apps share:
         /// the Soniox streams, the listening engine, audio conversion, sessions and strings.
         .target(name: "LukaKit", dependencies: ["LukaCore"]),
         .executableTarget(

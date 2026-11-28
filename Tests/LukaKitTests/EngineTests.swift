@@ -45,6 +45,74 @@ import Testing
         #expect(engine.status == .idle)
         #expect(engine.level == 0)
     }
+
+    @Test func heardAudioIsIgnoredWhenNotListening() {
+        let engine = ListeningEngine(apiKey: "", region: .us, pausesWhenQuiet: true)
+        engine.heard(AudioMixer.silence(milliseconds: 100), level: 0.75)
+        #expect(engine.level == 0)
+        #expect(engine.status == .idle)
+    }
+
+    @Test func captureCompletingAfterStopImmediatelyStopsCapture() async {
+        let engine = ListeningEngine(apiKey: "test-key", region: .us, pausesWhenQuiet: true)
+        var stopCount = 0
+        var resumeCapture: CheckedContinuation<Void, Never>?
+        engine.startCapture = {
+            await withCheckedContinuation { continuation in
+                resumeCapture = continuation
+            }
+        }
+        engine.stopCapture = { stopCount += 1 }
+
+        engine.start()
+        await Task.yield()
+        #expect(engine.status == .connecting)
+
+        engine.stop()
+        #expect(engine.status == .idle)
+        let stopsAfterStop = stopCount
+
+        resumeCapture?.resume()
+        await Task.yield()
+        await Task.yield()
+
+        #expect(engine.status == .idle)
+        #expect(stopCount > stopsAfterStop)
+    }
+
+    @Test func staleCaptureErrorAfterStopDoesNotOverwriteIdle() async {
+        let engine = ListeningEngine(apiKey: "test-key", region: .us, pausesWhenQuiet: true)
+        var resumeCapture: CheckedContinuation<Void, Error>?
+        engine.startCapture = {
+            try await withCheckedThrowingContinuation { continuation in
+                resumeCapture = continuation
+            }
+        }
+
+        engine.start()
+        await Task.yield()
+        engine.stop()
+        #expect(engine.status == .idle)
+
+        resumeCapture?.resume(throwing: Broken())
+        await Task.yield()
+        await Task.yield()
+
+        #expect(engine.status == .idle)
+    }
+
+    @Test func captureStartErrorClearsStartedAtAndLevel() async {
+        let engine = ListeningEngine(apiKey: "test-key", region: .us, pausesWhenQuiet: true)
+        engine.startCapture = { throw Broken() }
+
+        engine.start()
+        await Task.yield()
+        await Task.yield()
+
+        #expect(engine.status == .error("No input"))
+        #expect(engine.startedAt == nil)
+        #expect(engine.level == 0)
+    }
 }
 
 @Suite struct StringsTests {

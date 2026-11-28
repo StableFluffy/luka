@@ -65,6 +65,8 @@ public final class ListeningEngine {
     @ObservationIgnored private var quiet: QuietGate
     /// The last 2 s heard during standby, sent on waking so the first words aren't lost.
     @ObservationIgnored private var preroll: [Data] = []
+    /// Invalidates in-flight `startCapture()` tasks if listening pauses, stops, fails, or restarts.
+    @ObservationIgnored private var captureGeneration = 0
 
     /// `region` is the one found for this key before, or nil to look it up now.
     public init(apiKey: String, region: SonioxRegion?, pausesWhenQuiet: Bool, quietSeconds: Int = 180,
@@ -100,6 +102,8 @@ public final class ListeningEngine {
         quiet.reset()
         preroll.removeAll()
         retriedRegion = false
+        captureGeneration += 1
+        let gen = captureGeneration
         if !client.isOpen {
             status = .connecting
             connectStream()
@@ -111,14 +115,22 @@ public final class ListeningEngine {
         Task {
             do {
                 try await startCapture()
+                // Listening may have stopped or failed while capture was starting (e.g. during a permission prompt).
+                if gen != captureGeneration || !isListening {
+                    stopCapture()
+                }
             } catch {
+                guard gen == captureGeneration else { return }
                 client.disconnect()
+                level = 0
+                startedAt = nil
                 status = .error(error.localizedDescription)
             }
         }
     }
 
     public func pause() {
+        captureGeneration += 1
         stopCapture()
         level = 0
         guard client.isOpen else {
@@ -133,6 +145,7 @@ public final class ListeningEngine {
 
     /// Stops listening and closes the streams. Starting again continues the same transcript.
     public func stop() {
+        captureGeneration += 1
         stopCapture()
         client.disconnect()
         idleDisconnect?.cancel()
@@ -144,6 +157,11 @@ public final class ListeningEngine {
 
     /// Capture broke after listening started, such as when switching inputs.
     public func captureFailed(_ error: Error) {
+        captureGeneration += 1
+        stopCapture()
+        client.disconnect()
+        level = 0
+        startedAt = nil
         status = .error(error.localizedDescription)
     }
 
@@ -160,6 +178,7 @@ public final class ListeningEngine {
 
     /// A 100 ms chunk of 16 kHz mono s16le audio, and how loud it was (0…1).
     public func heard(_ data: Data, level: Float) {
+        guard isListening else { return }
         self.level = level
         if findingRegion {
             // Held while the key's region is looked up, then sent, like waking from standby.
@@ -239,9 +258,11 @@ public final class ListeningEngine {
                 return
             }
         }
+        captureGeneration += 1
         stopCapture()
         client.disconnect()
         level = 0
+        startedAt = nil
         status = .error(Self.message(for: error))
     }
 
@@ -309,11 +330,12 @@ public final class ListeningEngine {
 
     /// The first-run key field: keeps the key only if Soniox accepts it somewhere.
     public func submitKey(_ key: String) async -> KeyCheck.Result {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         keyCheck?.cancel()
         keyState = .checking
-        let result = await KeyCheck.run(key)
-        apply(result, for: key)
-        if result != .invalid { apiKey = key }
+        let result = await KeyCheck.run(trimmed)
+        apply(result, for: trimmed)
+        if result != .invalid { apiKey = trimmed }
         return result
     }
 
