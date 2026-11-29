@@ -1,49 +1,67 @@
+#if canImport(AppKit)
 import AppKit
+public typealias PlatformFont = NSFont
+#else
+import UIKit
+public typealias PlatformFont = UIFont
+#endif
 import LukaCore
 
 /// Captions render one SwiftUI row per visual line so they can roll up line by line,
 /// like broadcast captions, instead of reflowing a clipped paragraph.
-struct CaptionRow: Identifiable, Equatable {
-    let id: String
-    let speaker: SpeakerID?
-    var showsLabel = false
-    let isOriginal: Bool
-    let solid: String
-    let faint: String
-    let height: CGFloat
+public struct CaptionRow: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let speaker: SpeakerID?
+    public var showsLabel = false
+    public let isOriginal: Bool
+    public let solid: String
+    public let faint: String
+    public let height: CGFloat
 }
 
-struct CaptionBlock: Equatable {
-    let id: Int
-    let speaker: SpeakerID?
-    let solid: String
-    let faint: String
-    let original: String
-    let originalFaint: String
-    let translated: Bool
+public struct CaptionBlock: Equatable, Sendable {
+    public let id: Int
+    public let speaker: SpeakerID?
+    public let solid: String
+    public let faint: String
+    public let original: String
+    public let originalFaint: String
+    public let translated: Bool
+
+    /// Whether this block produces at least one non-empty paragraph under the given `dual` setting.
+    public func hasVisibleText(dual: Bool) -> Bool {
+        if dual && translated {
+            return !solid.isEmpty || !original.isEmpty || !originalFaint.isEmpty
+        }
+        return !solid.isEmpty || !faint.isEmpty
+    }
 }
 
-struct CaptionMetrics: Equatable {
-    let fontSize: CGFloat
+public struct CaptionMetrics: Equatable, Sendable {
+    public let fontSize: CGFloat
 
-    var font: NSFont { .systemFont(ofSize: fontSize, weight: .medium) }
-    var lineHeight: CGFloat { ceil(fontSize * 1.36) }
-    var originalFontSize: CGFloat { max(11, (fontSize * 0.62).rounded()) }
-    var originalFont: NSFont { .systemFont(ofSize: originalFontSize, weight: .regular) }
-    var originalLineHeight: CGFloat { ceil(originalFontSize * 1.4) }
-    var labelFontSize: CGFloat { max(10, (fontSize * 0.54).rounded()) }
-    var labelFont: NSFont { .systemFont(ofSize: labelFontSize, weight: .semibold) }
-    var horizontalPadding: CGFloat { max(14, fontSize * 0.75) }
-    var verticalPadding: CGFloat { max(8, fontSize * 0.42) }
-    var gutterSpacing: CGFloat { max(8, fontSize * 0.45) }
+    public init(fontSize: CGFloat) {
+        self.fontSize = fontSize
+    }
 
-    func height(lines: Int) -> CGFloat { CGFloat(lines) * lineHeight + verticalPadding * 2 }
+    public var font: PlatformFont { .systemFont(ofSize: fontSize, weight: .medium) }
+    public var lineHeight: CGFloat { ceil(fontSize * 1.36) }
+    public var originalFontSize: CGFloat { max(11, (fontSize * 0.62).rounded()) }
+    public var originalFont: PlatformFont { .systemFont(ofSize: originalFontSize, weight: .regular) }
+    public var originalLineHeight: CGFloat { ceil(originalFontSize * 1.4) }
+    public var labelFontSize: CGFloat { max(10, (fontSize * 0.54).rounded()) }
+    public var labelFont: PlatformFont { .systemFont(ofSize: labelFontSize, weight: .semibold) }
+    public var horizontalPadding: CGFloat { max(14, fontSize * 0.75) }
+    public var verticalPadding: CGFloat { max(8, fontSize * 0.42) }
+    public var gutterSpacing: CGFloat { max(8, fontSize * 0.45) }
+
+    public func height(lines: Int) -> CGFloat { CGFloat(lines) * lineHeight + verticalPadding * 2 }
 }
 
 @MainActor
-enum CaptionLayout {
+public enum CaptionLayout {
     /// `language` limits translated lines to that one translation; a line spoken in it shows as said.
-    static func blocks(from transcript: Transcript, dual: Bool, language: String? = nil, limit: Int = 8) -> [CaptionBlock] {
+    public static func blocks(from transcript: Transcript, dual: Bool, language: String? = nil, limit: Int = 8) -> [CaptionBlock] {
         var blocks: [CaptionBlock] = []
         let provisional = transcript.provisional
         var provisionalPlaced = false
@@ -74,7 +92,7 @@ enum CaptionLayout {
 
     /// `originalBelow` puts the original under its translation. Rows fill from the bottom, so the
     /// latest original then always fits; above, a long translation can push it out.
-    static func rows(_ blocks: [CaptionBlock], width: CGFloat, metrics: CaptionMetrics, dual: Bool, budget: CGFloat,
+    public static func rows(_ blocks: [CaptionBlock], width: CGFloat, metrics: CaptionMetrics, dual: Bool, budget: CGFloat,
                      originalBelow: Bool = false, same: (SpeakerID?, SpeakerID?) -> Bool) -> [CaptionRow] {
         guard width > 20 else { return [] }
         var remaining = budget
@@ -131,7 +149,7 @@ enum CaptionLayout {
         return visible.flatMap { $0 }
     }
 
-    static func lineRanges(_ text: String, font: NSFont, width: CGFloat) -> [Range<String.Index>] {
+    public static func lineRanges(_ text: String, font: PlatformFont, width: CGFloat) -> [Range<String.Index>] {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byWordWrapping
         style.lineBreakStrategy = .standard
@@ -154,7 +172,7 @@ enum CaptionLayout {
         return ranges
     }
 
-    static func labelWidth(_ names: [String], metrics: CaptionMetrics, limit: CGFloat) -> CGFloat {
+    public static func labelWidth(_ names: [String], metrics: CaptionMetrics, limit: CGFloat) -> CGFloat {
         let widest = names.map { ($0 as NSString).size(withAttributes: [.font: metrics.labelFont]).width }.max() ?? 0
         return min(ceil(widest) + 2, limit)
     }
@@ -167,8 +185,8 @@ enum CaptionLayout {
 }
 
 extension String {
-    func trimmingLeadingWhitespace() -> String { String(drop(while: \.isWhitespace)) }
-    func trimmingTrailingWhitespace() -> String {
+    public func trimmingLeadingWhitespace() -> String { String(drop(while: \.isWhitespace)) }
+    public func trimmingTrailingWhitespace() -> String {
         var s = Substring(self)
         while s.last?.isWhitespace == true { s = s.dropLast() }
         return String(s)

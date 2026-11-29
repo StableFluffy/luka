@@ -2,5 +2,10 @@
 build/
 .swiftpm/
 *.xcodeproj
+# The iOS app's project is hand-maintained and checked in; per-user state isn't.
+!ios/Luka.xcodeproj
+xcuserdata/
 .DS_Store
 .omc/
+# Personal signing overrides for the iOS app.
+ios/Config/Local.xcconfig

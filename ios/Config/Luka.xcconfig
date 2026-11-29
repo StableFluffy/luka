@@ -1,0 +1,23 @@
+// Luka for iPhone and iPad. Set your team here, or in Local.xcconfig (ignored by git).
+
+// Your Apple Developer team ID (Xcode › Settings › Accounts). A free Personal Team works.
+LUKA_TEAM =
+// The app's bundle ID. Must be unique to your team; a free team can't reuse someone else's.
+LUKA_BUNDLE_ID = io.github.stablefluffy.luka
+
+DEVELOPMENT_TEAM = $(LUKA_TEAM)
+CODE_SIGN_STYLE = Automatic
+MARKETING_VERSION = 1.5.0
+CURRENT_PROJECT_VERSION = 10
+IPHONEOS_DEPLOYMENT_TARGET = 18.0
+TARGETED_DEVICE_FAMILY = 1,2
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+SWIFT_VERSION = 6.0
+SWIFT_EMIT_LOC_STRINGS = NO
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+ENABLE_MODULE_VERIFIER = NO
+GENERATE_INFOPLIST_FILE = YES
+
+// Personal overrides (team, bundle ID) that stay out of git. Copy Local.example.xcconfig to start.
+#include? "Local.xcconfig"

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import LukaKit
 
 /// `--demo`: stages clean screenshots. A gradient backdrop fills the screen behind Luka's
 /// windows, speakers get sample names, and the windows are placed in a fixed layout.

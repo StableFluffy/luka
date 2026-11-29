@@ -129,4 +129,17 @@ private func replay(_ fixture: String) throws -> Transcript {
         #expect(text.contains("] S1\nGood morning everyone."))
         #expect(text.components(separatedBy: "\n\n").count == t.turns.count)
     }
+
+    @Test func reloadedSnapshotKeepsHasStartedWhenLastLineDeleted() throws {
+        let created = Date(timeIntervalSince1970: 1_700_000_000)
+        let t = Transcript(createdAt: created)
+        t.ingest(SonioxResponse(tokens: [.init(text: "Only line.", isFinal: true, translationStatus: "none")]))
+        let reloaded = Transcript(snapshot: t.snapshot)
+        let id = try #require(reloaded.lines.first?.id)
+        reloaded.delete(line: id)
+        #expect(reloaded.lines.isEmpty)
+        #expect(reloaded.hasStarted)
+        reloaded.markStarted(at: created.addingTimeInterval(600))
+        #expect(reloaded.createdAt == created)
+    }
 }

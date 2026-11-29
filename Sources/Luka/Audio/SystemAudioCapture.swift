@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreAudio
+import LukaKit
 
 /// Captures everything the Mac plays (minus this app) through a Core Audio process tap.
 /// Needs only the “System Audio Recording” permission, not Screen Recording.
@@ -228,31 +229,5 @@ final class SystemAudioCapture: @unchecked Sendable {
         var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &uid) == noErr, let uid else { return nil }
         return uid.takeRetainedValue() as String
-    }
-}
-
-/// A small rolling log at ~/Library/Logs/Luka/audio.log for diagnosing capture problems.
-enum AudioLog {
-    private static let queue = DispatchQueue(label: "luka.audio-log")
-    private static let url: URL = {
-        let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/Luka", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("audio.log")
-    }()
-
-    static func write(_ message: String) {
-        let line = "\(Date.now.formatted(.iso8601)) \(message)\n"
-        queue.async {
-            if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 512_000 {
-                try? FileManager.default.removeItem(at: url)
-            }
-            if let handle = try? FileHandle(forWritingTo: url) {
-                handle.seekToEndOfFile()
-                handle.write(Data(line.utf8))
-                try? handle.close()
-            } else {
-                try? Data(line.utf8).write(to: url)
-            }
-        }
     }
 }

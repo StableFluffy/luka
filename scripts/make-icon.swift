@@ -1,25 +1,34 @@
 // Renders Resources/AppIcon.icns. Run: swift scripts/make-icon.swift && iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
+// With --ios, renders the iPhone/iPad icon instead: the same tile, full-bleed and opaque, since iOS masks the corners itself.
+//   swift scripts/make-icon.swift --ios
 import AppKit
 
 func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> NSColor { NSColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: a) }
 
 let accent = rgb(255, 106, 61)
 
-func render(_ size: CGFloat) -> NSBitmapImageRep {
+func render(_ size: CGFloat, fullBleed: Bool = false) -> NSBitmapImageRep {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size), pixelsHigh: Int(size), bitsPerSample: 8,
                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     let s = size / 1024
     let tile = NSRect(x: 100 * s, y: 100 * s, width: 824 * s, height: 824 * s)
-    let squircle = NSBezierPath(roundedRect: tile, xRadius: 186 * s, yRadius: 186 * s)
+    let squircle = fullBleed ? NSBezierPath(rect: tile) : NSBezierPath(roundedRect: tile, xRadius: 186 * s, yRadius: 186 * s)
+    if fullBleed {
+        // The tile fills the canvas: everything drawn in tile coordinates scales up to the edges.
+        let k = 1024 / 824.0
+        NSGraphicsContext.current!.cgContext.concatenate(CGAffineTransform(scaleX: k, y: k).translatedBy(x: -100 * s, y: -100 * s))
+    }
 
     NSGraphicsContext.saveGraphicsState()
-    let shadow = NSShadow()
-    shadow.shadowColor = .black.withAlphaComponent(0.35)
-    shadow.shadowBlurRadius = 30 * s
-    shadow.shadowOffset = NSSize(width: 0, height: -12 * s)
-    shadow.set()
+    if !fullBleed {
+        let shadow = NSShadow()
+        shadow.shadowColor = .black.withAlphaComponent(0.35)
+        shadow.shadowBlurRadius = 30 * s
+        shadow.shadowOffset = NSSize(width: 0, height: -12 * s)
+        shadow.set()
+    }
     rgb(18, 18, 20).setFill()
     squircle.fill()
     NSGraphicsContext.restoreGraphicsState()
@@ -74,12 +83,27 @@ func render(_ size: CGFloat) -> NSBitmapImageRep {
 
     NSGraphicsContext.restoreGraphicsState()
 
-    let rim = NSBezierPath(roundedRect: tile.insetBy(dx: 2 * s, dy: 2 * s), xRadius: 184 * s, yRadius: 184 * s)
-    rim.lineWidth = 3 * s
-    NSColor.white.withAlphaComponent(0.14).setStroke()
-    rim.stroke()
+    if !fullBleed {
+        let rim = NSBezierPath(roundedRect: tile.insetBy(dx: 2 * s, dy: 2 * s), xRadius: 184 * s, yRadius: 184 * s)
+        rim.lineWidth = 3 * s
+        NSColor.white.withAlphaComponent(0.14).setStroke()
+        rim.stroke()
+    }
     NSGraphicsContext.restoreGraphicsState()
     return rep
+}
+
+if CommandLine.arguments.contains("--ios") {
+    // No alpha channel: App Store Connect rejects iOS icons with one.
+    let image = render(1024, fullBleed: true).cgImage!
+    let context = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    context.draw(image, in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
+    let opaque = NSBitmapImageRep(cgImage: context.makeImage()!)
+    let out = URL(fileURLWithPath: "ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
+    try! opaque.representation(using: .png, properties: [:])!.write(to: out)
+    print("Wrote \(out.path)")
+    exit(0)
 }
 
 let dir = URL(fileURLWithPath: "build/AppIcon.iconset")

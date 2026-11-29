@@ -10,6 +10,7 @@ public enum Languages {
     ]
 
     public static let pinned = ["en", "ko", "zh", "ja"]
+    private static let english = Locale(identifier: "en")
 
     /// Sort key that keeps translations in the same language order everywhere: pinned first, then by code.
     public static func rank(_ code: String?) -> String {
@@ -20,6 +21,16 @@ public enum Languages {
 
     public static func name(_ code: String, in locale: Locale) -> String {
         locale.localizedString(forLanguageCode: code).map { $0.capitalized(with: locale) } ?? code.uppercased()
+    }
+
+    /// Matches a language against a search query by display name, English name, native name, or ISO code.
+    public static func matches(_ code: String, query: String, in locale: Locale) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return true }
+        return name(code, in: locale).localizedStandardContains(q)
+            || name(code, in: english).localizedStandardContains(q)
+            || name(code, in: Locale(identifier: code)).localizedStandardContains(q)
+            || code.localizedStandardContains(q)
     }
 
     /// Pinned languages first, the rest alphabetically in the display locale.

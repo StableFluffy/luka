@@ -1,5 +1,6 @@
 import LukaCore
 import SwiftUI
+import LukaKit
 
 struct CaptionRoot: View {
     @Environment(AppModel.self) private var model

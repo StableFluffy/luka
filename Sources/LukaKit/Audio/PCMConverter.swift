@@ -1,13 +1,15 @@
 @preconcurrency import AVFoundation
 
 /// Converts any PCM buffer to the 16 kHz mono s16le Soniox expects.
-final class PCMConverter {
-    static let outputFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
+public final class PCMConverter {
+    public init() {}
+
+    public static let outputFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
 
     private var converter: AVAudioConverter?
     private var inputFormat: AVAudioFormat?
 
-    func convert(_ buffer: AVAudioPCMBuffer) -> [Int16] {
+    public func convert(_ buffer: AVAudioPCMBuffer) -> [Int16] {
         if inputFormat != buffer.format {
             converter = AVAudioConverter(from: buffer.format, to: Self.outputFormat)
             converter?.downmix = true

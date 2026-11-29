@@ -1,22 +1,21 @@
 import Foundation
 import Observation
-import SwiftUI
 
-enum UILanguage: String, CaseIterable, Sendable {
+public enum UILanguage: String, CaseIterable, Sendable {
     case system, en, ko, zh
 }
 
 /// Runtime-switchable UI language. Keys are the English strings.
 @MainActor
 @Observable
-final class Localizer {
-    static let shared = Localizer()
+public final class Localizer {
+    public static let shared = Localizer()
 
-    var language: UILanguage {
+    public var language: UILanguage {
         didSet {
             UserDefaults.standard.set(language.rawValue, forKey: "uiLanguage")
             Self.active = resolved
-            // Lets AppKit's own menu items (Edit, Window…) follow on the next launch.
+            // Lets the system's own menus and controls follow on the next launch.
             if language == .system {
                 UserDefaults.standard.removeObject(forKey: "AppleLanguages")
             } else {
@@ -32,7 +31,7 @@ final class Localizer {
         Self.active = resolved
     }
 
-    var resolved: UILanguage {
+    public var resolved: UILanguage {
         if language != .system { return language }
         for id in Locale.preferredLanguages {
             let code = Locale(identifier: id).language.languageCode?.identifier
@@ -43,7 +42,7 @@ final class Localizer {
         return .en
     }
 
-    var locale: Locale {
+    public var locale: Locale {
         switch resolved {
         case .ko: Locale(identifier: "ko")
         case .zh: Locale(identifier: "zh-Hans")
@@ -51,7 +50,7 @@ final class Localizer {
         }
     }
 
-    static func displayName(_ language: UILanguage) -> String {
+    public static func displayName(_ language: UILanguage) -> String {
         switch language {
         case .system: tr("System")
         case .en: "English"
@@ -61,20 +60,10 @@ final class Localizer {
     }
 }
 
-func tr(_ key: String) -> String {
+public func tr(_ key: String) -> String {
     switch Localizer.active {
     case .ko: Strings.ko[key] ?? key
     case .zh: Strings.zh[key] ?? key
     default: key
-    }
-}
-
-/// Rebuilds its content when the interface language changes.
-struct LocalizedRoot<Content: View>: View {
-    @State private var localizer = Localizer.shared
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        content().id(localizer.language)
     }
 }

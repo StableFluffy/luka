@@ -1,0 +1,3 @@
+// Copy to Local.xcconfig (ignored by git) to build with your own team and bundle ID.
+LUKA_TEAM = ABCDE12345
+LUKA_BUNDLE_ID = com.example.luka

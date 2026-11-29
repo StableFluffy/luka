@@ -1,4 +1,5 @@
 import SwiftUI
+import LukaKit
 
 /// Liquid Glass on macOS 26, system materials before that (or when glass is turned off).
 /// Mirrors the shape of SwiftUI's `Glass` so call sites read the same either way.

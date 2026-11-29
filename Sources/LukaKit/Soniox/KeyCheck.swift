@@ -3,8 +3,8 @@ import LukaCore
 
 /// Finds the Soniox region a key belongs to. A project's keys work only in its own region,
 /// so the region whose API accepts the key is the one. The request sends no audio and costs nothing.
-enum KeyCheck {
-    enum Result: Equatable, Sendable {
+public enum KeyCheck {
+    public enum Result: Equatable, Sendable {
         case region(SonioxRegion)
         /// Every region turned the key down.
         case invalid
@@ -12,7 +12,7 @@ enum KeyCheck {
         case unreachable
     }
 
-    static func run(_ key: String) async -> Result {
+    public static func run(_ key: String) async -> Result {
         await withTaskGroup(of: (SonioxRegion, Int?).self, returning: Result.self) { group in
             for region in SonioxRegion.allCases {
                 group.addTask { (region, await status(of: key, in: region)) }
