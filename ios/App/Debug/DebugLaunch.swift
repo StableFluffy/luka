@@ -16,6 +16,7 @@ enum DebugLaunch {
     private static var timer: Timer?
 
     static func start(model: PhoneModel) {
+        if ProcessInfo.processInfo.arguments.contains("--preview") { model.startPreview() }
         if let path = value(after: "--replay") { replay(URL(fileURLWithPath: path), into: model.transcript) }
         if ProcessInfo.processInfo.arguments.contains("--listen") { model.toggleListening() }
     }

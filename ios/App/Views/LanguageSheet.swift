@@ -181,7 +181,7 @@ struct LanguageSheet: View {
         switch model.languages.mode {
         case .translate: tr("Speech in any language is translated into one language.")
         case .twoWay: tr("For conversations: each side is translated into the other’s language.")
-        case .threeWay: tr("Each language is translated into the other two. Uses three Soniox streams, so it costs three times as much.")
+        case .threeWay: tr("Each language is translated into the other two. Uses three simultaneous Soniox streams.")
         case .transcribe: tr("Writes down what’s said, without translating.")
         }
     }

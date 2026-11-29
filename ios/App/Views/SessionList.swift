@@ -90,7 +90,10 @@ struct SessionList: View {
                             }
                             .contextMenu {
                                 Button(tr("Continue"), systemImage: "play") {
-                                    if let t = model.store.transcript(summary.id) {
+                                    if !model.hasKey {
+                                        showsSettings = true
+                                        model.show(tr("Add your Soniox API key to start."))
+                                    } else if let t = model.store.transcript(summary.id) {
                                         model.continueSession(t)
                                         column = .detail
                                     }
@@ -137,11 +140,11 @@ struct SessionList: View {
                 case .live:
                     let t = model.transcript
                     t.title = trimmed == PhoneModel.defaultTitle(t) ? "" : trimmed
-                    model.store.save(t)
+                    model.save(t)
                 case .earlier(let summary):
                     if let t = model.store.transcript(summary.id) {
                         t.title = trimmed == PhoneModel.defaultTitle(t) ? "" : trimmed
-                        model.store.save(t)
+                        model.save(t)
                     }
                 case nil:
                     break
@@ -158,9 +161,14 @@ struct SessionList: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    withAnimation(.smooth) {
-                        model.newSession()
-                        column = .detail
+                    if !model.hasKey {
+                        showsSettings = true
+                        model.show(tr("Add your Soniox API key to start."))
+                    } else {
+                        withAnimation(.smooth) {
+                            model.newSession()
+                            column = .detail
+                        }
                     }
                 } label: {
                     Label(tr("New Session"), systemImage: "square.and.pencil")

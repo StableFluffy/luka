@@ -22,7 +22,7 @@ struct ControlBar: View {
                     }
                     .lukaGlassID("languages", in: glass)
 
-                    ListenButton()
+                    ListenButton(showsSettings: $showsSettings)
                         .lukaGlassID("listen", in: glass)
 
                     if streamOpen {
@@ -92,22 +92,41 @@ private struct StatusPill: View {
                 .lukaGlass(.regular.interactive(), in: .capsule)
 
             case .idle:
-                Button { showsLanguages = true } label: {
-                    HStack(spacing: 5) {
-                        Text(model.languageSummary)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.tertiary)
+                if !model.hasKey {
+                    Button { showsSettings = true } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "key.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.tint)
+                            Text(tr("Preview mode · Add API key"))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .font(.footnote)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .contentShape(.capsule)
                     }
-                    .font(.footnote)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .contentShape(.capsule)
+                    .buttonStyle(.plain)
+                    .lukaGlass(.regular.interactive(), in: .capsule)
+                } else {
+                    Button { showsLanguages = true } label: {
+                        HStack(spacing: 5) {
+                            Text(model.languageSummary)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .font(.footnote)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .lukaGlass(.regular.interactive(), in: .capsule)
                 }
-                .buttonStyle(.plain)
-                .lukaGlass(.regular.interactive(), in: .capsule)
 
             default:
                 HStack(spacing: 7) {
@@ -178,15 +197,24 @@ private struct RoundButton: View {
 /// Start, pause or resume: the Mac's Listen button.
 private struct ListenButton: View {
     @Environment(PhoneModel.self) private var model
+    @Binding var showsSettings: Bool
 
     private var title: String {
         if model.isListening { return tr("Pause") }
         if model.status == .paused { return tr("Resume") }
+        if !model.hasKey { return tr("Start Listening") }
         return model.transcript.lines.isEmpty ? tr("Start Listening") : tr("Continue")
     }
 
     var body: some View {
-        Button { model.toggleListening() } label: {
+        Button {
+            if !model.hasKey {
+                showsSettings = true
+                model.show(tr("Add your Soniox API key to start."))
+            } else {
+                model.toggleListening()
+            }
+        } label: {
             HStack(spacing: 9) {
                 Image(systemName: model.isListening ? "pause.fill" : "mic.fill")
                     .contentTransition(.symbolEffect(.replace))

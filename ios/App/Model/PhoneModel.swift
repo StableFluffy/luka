@@ -34,8 +34,12 @@ final class PhoneModel {
     /// The session on screen.
     var selectedID: UUID?
     var notice: String?
+    /// True while exploring the built-in sample session without an API key.
+    var isPreviewing = false
     /// Tracks whether the current `.error` came from denied microphone access.
     private var lastErrorWasMicDenied = false
+    /// In-memory sample transcript ID; kept out of disk persistence.
+    @ObservationIgnored private var sampleSessionID: UUID?
 
     var isShowingCaptions = false {
         didSet { updateIdleTimer() }
@@ -183,6 +187,7 @@ final class PhoneModel {
     }
 
     func isLive(_ t: Transcript) -> Bool { t.id == transcript.id }
+    func isSample(_ t: Transcript) -> Bool { t.id == sampleSessionID }
 
     // MARK: Listening
 
@@ -207,11 +212,15 @@ final class PhoneModel {
     func endSession() {
         resumeAfterInterruption = false
         engine.stop()
-        store.save(transcript)
+        save(transcript)
     }
 
     /// Saves the current session and opens a fresh one.
     func newSession() {
+        guard !isPreviewing else {
+            selectedID = transcript.id
+            return
+        }
         endSession()
         if transcript.hasStarted {
             transcript = Transcript()
@@ -225,6 +234,7 @@ final class PhoneModel {
     func continueSession(_ t: Transcript) {
         if t.id != transcript.id {
             endSession()
+            if transcript.id == sampleSessionID { sampleSessionID = nil }
             transcript = t
             store.track(t)
         }
@@ -234,6 +244,10 @@ final class PhoneModel {
     }
 
     func deleteSession(_ id: UUID) {
+        if id == sampleSessionID {
+            exitPreview()
+            return
+        }
         if id == transcript.id {
             endSession()
             transcript = Transcript()
@@ -244,14 +258,62 @@ final class PhoneModel {
         if selectedID == id { selectedID = transcript.id }
     }
 
+    func startPreview() {
+        let sample = SampleSession.makeTranscript(language: Localizer.shared.resolved)
+        sampleSessionID = sample.id
+        transcript = sample
+        selectedID = sample.id
+        isPreviewing = true
+    }
+
+    func refreshPreviewForLanguageChange() {
+        guard isPreviewing, let id = sampleSessionID, transcript.id == id else { return }
+        let wasSelected = selectedID == id
+        let sample = SampleSession.makeTranscript(language: Localizer.shared.resolved)
+        sampleSessionID = sample.id
+        transcript = sample
+        if wasSelected { selectedID = sample.id }
+    }
+
+    func exitPreview() {
+        CaptionPiP.shared.stop()
+        isPreviewing = false
+        if transcript.id == sampleSessionID {
+            sampleSessionID = nil
+            restoreOrCreateLiveSession()
+        }
+    }
+
     func removeAPIKey() {
         CaptionPiP.shared.stop()
         endSession()
+        isPreviewing = false
+        if transcript.id == sampleSessionID {
+            sampleSessionID = nil
+            restoreOrCreateLiveSession()
+        }
         apiKey = ""
     }
 
+    func save(_ t: Transcript) {
+        guard t.id != sampleSessionID else { return }
+        store.save(t)
+    }
+
     func saveLive() {
-        store.save(transcript)
+        save(transcript)
+    }
+
+    private func restoreOrCreateLiveSession() {
+        if let id = defaults.string(forKey: "liveSession").flatMap(UUID.init(uuidString:)),
+           let resumed = store.transcript(id), !resumed.lines.isEmpty {
+            transcript = resumed
+        } else {
+            transcript = Transcript()
+        }
+        store.track(transcript)
+        selectedID = transcript.id
+        rememberLive()
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) {
@@ -269,6 +331,7 @@ final class PhoneModel {
     }
 
     private func rememberLive() {
+        guard !isPreviewing, transcript.id != sampleSessionID else { return }
         defaults.set(transcript.id.uuidString, forKey: "liveSession")
     }
 
@@ -295,6 +358,13 @@ final class PhoneModel {
         if result != .invalid, engine.apiKey == trimmed {
             Keychain.save(trimmed)
             engine.clearError()
+            if isPreviewing {
+                isPreviewing = false
+                if transcript.id == sampleSessionID {
+                    sampleSessionID = nil
+                    restoreOrCreateLiveSession()
+                }
+            }
         }
         return result
     }

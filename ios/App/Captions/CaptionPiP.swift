@@ -329,9 +329,15 @@ extension CaptionPiP: AVPictureInPictureSampleBufferPlaybackDelegate {
     nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
         Task { @MainActor in
             guard let model else { return }
+            if playing, !model.hasKey {
+                model.show(tr("Add your Soniox API key to start."))
+                statusChanged()
+                return
+            }
             if playing != model.isListening {
                 model.toggleListening()
             }
+            statusChanged()
         }
     }
 

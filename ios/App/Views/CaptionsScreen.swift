@@ -7,6 +7,7 @@ struct CaptionsScreen: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @State private var localizer = Localizer.shared
     @State private var showsControls = true
     @State private var showsLanguages = false
     @State private var showsSettings = false
@@ -79,8 +80,13 @@ struct CaptionsScreen: View {
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
                             Button {
-                                model.startListening()
-                                bumpAutoHide()
+                                if !model.hasKey {
+                                    showsSettings = true
+                                    model.show(tr("Add your Soniox API key to start."))
+                                } else {
+                                    model.startListening()
+                                    bumpAutoHide()
+                                }
                             } label: {
                                 Label(tr("Start Listening"), systemImage: "mic.fill")
                                     .font(.headline)
@@ -155,7 +161,7 @@ struct CaptionsScreen: View {
         }
         .background(.black)
         .environment(\.colorScheme, .dark)
-        .environment(\.locale, Localizer.shared.locale)
+        .environment(\.locale, localizer.locale)
         .contentShape(.rect)
         .onTapGesture {
             withAnimation(.smooth) { showsControls.toggle() }
@@ -179,8 +185,17 @@ struct CaptionsScreen: View {
             NoticeBanner()
                 .padding(.bottom, 16)
         }
-        .sheet(isPresented: $showsLanguages) { LanguageSheet() }
-        .sheet(isPresented: $showsSettings) { SettingsScreen() }
+        .sheet(isPresented: $showsLanguages) {
+            LanguageSheet()
+                .environment(\.locale, localizer.locale)
+        }
+        .sheet(isPresented: $showsSettings) {
+            SettingsScreen()
+                .environment(\.locale, localizer.locale)
+        }
+        .onChange(of: model.hasKey || model.isPreviewing) { _, active in
+            if !active { dismiss() }
+        }
         .statusBarHidden(!showsControls)
         .persistentSystemOverlays(.hidden)
         .onAppear { model.isShowingCaptions = true }
@@ -286,8 +301,13 @@ struct CaptionsScreen: View {
             .accessibilityLabel(tr("Close"))
 
             Button {
-                model.toggleListening()
-                bumpAutoHide()
+                if !model.hasKey {
+                    showsSettings = true
+                    model.show(tr("Add your Soniox API key to start."))
+                } else {
+                    model.toggleListening()
+                    bumpAutoHide()
+                }
             } label: {
                 Image(systemName: model.isListening ? "pause.fill" : "mic.fill")
                     .font(.system(size: 14, weight: .semibold))

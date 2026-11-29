@@ -22,7 +22,7 @@ struct SessionScreen: View {
                 if isLive {
                     ControlBar(showsLanguages: $showsLanguages, showsCaptions: $showsCaptions, showsSettings: $showsSettings)
                 } else {
-                    ArchivedBar(transcript: transcript)
+                    ArchivedBar(transcript: transcript, showsSettings: $showsSettings)
                 }
             }
             .navigationTitle(model.title(transcript))
@@ -38,12 +38,12 @@ struct SessionScreen: View {
                 Button(tr("Save")) {
                     let trimmed = newTitle.trimmingCharacters(in: .whitespaces)
                     transcript.title = trimmed == PhoneModel.defaultTitle(transcript) ? "" : trimmed
-                    model.store.save(transcript)
+                    model.save(transcript)
                 }
                 Button(tr("Cancel"), role: .cancel) {}
             }
             .onDisappear {
-                if !isLive { model.store.save(transcript) }
+                if !isLive { model.save(transcript) }
             }
             #if DEBUG
             .onAppear {
@@ -92,9 +92,18 @@ struct SessionScreen: View {
                     }
                 }
                 Section {
-                    if transcript.hasStarted || !isLive {
+                    if model.isSample(transcript) {
+                        Button(tr("Back to Setup"), systemImage: "arrow.uturn.backward") {
+                            model.exitPreview()
+                        }
+                    } else if transcript.hasStarted || !isLive {
                         Button(tr("New Session"), systemImage: "square.and.pencil") {
-                            withAnimation(.smooth) { model.newSession() }
+                            if !model.hasKey {
+                                showsSettings = true
+                                model.show(tr("Add your Soniox API key to start."))
+                            } else {
+                                withAnimation(.smooth) { model.newSession() }
+                            }
                         }
                     }
                     Button(tr("Settings"), systemImage: "gearshape") {
@@ -103,7 +112,7 @@ struct SessionScreen: View {
                 }
                 Section {
                     Button(tr("Delete…"), systemImage: "trash", role: .destructive) { confirmingDelete = true }
-                        .disabled(isLive && transcript.lines.isEmpty && !model.store.isSaved(transcript.id))
+                        .disabled(model.isSample(transcript) || (isLive && transcript.lines.isEmpty && !model.store.isSaved(transcript.id)))
                 }
             } label: {
                 Label(tr("More"), systemImage: "ellipsis.circle")
@@ -126,6 +135,7 @@ struct SpeakerRef: Identifiable {
 private struct ArchivedBar: View {
     @Environment(PhoneModel.self) private var model
     let transcript: Transcript
+    @Binding var showsSettings: Bool
 
     var body: some View {
         LukaGlassContainer(spacing: 10) {
@@ -143,7 +153,14 @@ private struct ArchivedBar: View {
                     .foregroundStyle(.white)
                     .lukaGlass(.regular.tint(.red).interactive(), in: .capsule)
                 } else {
-                    Button { withAnimation(.smooth) { model.continueSession(transcript) } } label: {
+                    Button {
+                        if !model.hasKey {
+                            showsSettings = true
+                            model.show(tr("Add your Soniox API key to start."))
+                        } else {
+                            withAnimation(.smooth) { model.continueSession(transcript) }
+                        }
+                    } label: {
                         Label(tr("Continue"), systemImage: "mic.fill")
                             .font(.system(size: 15, weight: .semibold))
                             .lineLimit(1)
@@ -155,7 +172,14 @@ private struct ArchivedBar: View {
                     .foregroundStyle(.white)
                     .lukaGlass(.regular.tint(.accentColor).interactive(), in: .capsule)
 
-                    Button { withAnimation(.smooth) { model.newSession() } } label: {
+                    Button {
+                        if !model.hasKey {
+                            showsSettings = true
+                            model.show(tr("Add your Soniox API key to start."))
+                        } else {
+                            withAnimation(.smooth) { model.newSession() }
+                        }
+                    } label: {
                         Image(systemName: "square.and.pencil")
                             .font(.system(size: 18, weight: .medium))
                             .frame(width: 50, height: 50)

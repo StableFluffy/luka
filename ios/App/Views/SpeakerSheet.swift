@@ -75,13 +75,13 @@ struct SpeakerSheet: View {
                 }
             }
             .onAppear { focused = true }
-            .onDisappear { model.store.save(transcript) }
+            .onDisappear { model.save(transcript) }
         }
         .presentationDetents([.medium, .large])
     }
 
     private func save() {
-        model.store.save(transcript)
+        model.save(transcript)
         dismiss()
     }
 }

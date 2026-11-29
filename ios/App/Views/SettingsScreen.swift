@@ -24,7 +24,7 @@ struct SettingsScreen: View {
             Form {
                 Section {
                     HStack(spacing: 8) {
-                        SecureField(tr("API key"), text: $draftKey)
+                        SecureField(model.hasKey ? tr("API key") : tr("Paste your Soniox API key"), text: $draftKey)
                             .textContentType(.password)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
@@ -71,7 +71,6 @@ struct SettingsScreen: View {
                     }
 
                     LabeledContent(tr("Model"), value: SessionConfig.model)
-                    Link(tr("Get a key at console.soniox.com"), destination: URL(string: "https://console.soniox.com")!)
 
                     if model.hasKey {
                         Button(tr("Remove API Key"), role: .destructive) {
@@ -86,15 +85,23 @@ struct SettingsScreen: View {
                         } message: {
                             Text(tr("You’ll need to enter an API key again to listen."))
                         }
+                    } else if model.isPreviewing {
+                        Button(tr("Back to Setup")) {
+                            model.exitPreview()
+                            dismiss()
+                        }
+                        .disabled(savingKey)
                     }
                 } header: {
                     Text(verbatim: "Soniox")
+                } footer: {
+                    Text(tr("Uses your own Soniox API key. Your key stays in this device’s Keychain."))
                 }
 
                 Section {
                     Toggle(tr("Pause when it’s quiet"), isOn: $model.pausesWhenQuiet)
                 } footer: {
-                    Text(tr("After 3 minutes without sound, Luka closes the Soniox stream, which is billed while open, and starts again when sound returns."))
+                    Text(tr("After 3 minutes without sound, Luka closes the Soniox stream to reduce API usage and starts again when sound returns."))
                 }
 
                 Section(tr("Transcript")) {
@@ -136,6 +143,9 @@ struct SettingsScreen: View {
                             Text(tr("Share Diagnostic Logs"))
                         }
                     }
+                    NavigationLink(tr("Privacy")) {
+                        PrivacyScreen()
+                    }
                     Link(destination: URL(string: "https://github.com/StableFluffy/luka")!) {
                         Text(verbatim: "GitHub")
                     }
@@ -156,6 +166,7 @@ struct SettingsScreen: View {
     private func saveKey() {
         let candidate = trimmedDraft
         guard !candidate.isEmpty, !savingKey else { return }
+        let wasFirstKey = !model.hasKey
         savingKey = true
         keyProblem = nil
         Task {
@@ -165,13 +176,15 @@ struct SettingsScreen: View {
             case .region:
                 guard model.apiKey == candidate else { return }
                 draftKey = candidate
-                model.show(tr("API key updated"))
+                model.show(wasFirstKey ? tr("API key saved") : tr("API key updated"))
+                if wasFirstKey { dismiss() }
             case .invalid:
                 keyProblem = tr("Soniox doesn’t recognize this key.")
             case .unreachable:
                 guard model.apiKey == candidate else { return }
                 draftKey = candidate
                 model.show(tr("Offline — key wasn’t verified yet."))
+                if wasFirstKey { dismiss() }
             }
         }
     }
@@ -220,5 +233,35 @@ extension SonioxRegion {
         case .jp: tr("Japan")
         case .in: tr("India")
         }
+    }
+}
+
+struct PrivacyScreen: View {
+    var body: some View {
+        Form {
+            Section(tr("Microphone & Soniox")) {
+                Text(tr("When you start listening, microphone audio is streamed directly from your device to Soniox using your own API key for real-time speech recognition and translation. Luka has no backend server and never receives your audio or transcripts."))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(tr("On-Device Storage")) {
+                Text(tr("Your Soniox API key is stored in this device’s Keychain. Saved transcripts and preferences stay on this device and can be deleted at any time."))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(tr("No Tracking")) {
+                Text(tr("Luka includes no ads, analytics, or third-party tracking SDKs. Diagnostic logs contain only audio session events — never audio or transcript text — and are shared only when you choose to export them."))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Link(tr("Open Privacy Policy on GitHub"), destination: URL(string: "https://github.com/StableFluffy/luka#privacy")!)
+            }
+        }
+        .navigationTitle(tr("Privacy Policy"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

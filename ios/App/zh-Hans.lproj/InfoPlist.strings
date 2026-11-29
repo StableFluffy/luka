@@ -1,1 +1,1 @@
-"NSMicrophoneUsageDescription" = "Luka 会转写并翻译麦克风收到的语音。";
+"NSMicrophoneUsageDescription" = "Luka 使用麦克风将音频直接发送至 Soniox，以提供实时字幕和翻译。";

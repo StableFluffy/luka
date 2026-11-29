@@ -21,9 +21,10 @@ struct RootView: View {
     @State private var showsSettings = false
 
     var body: some View {
+        let showsWorkspace = model.hasKey || model.isPreviewing
         Group {
             ZStack {
-                if model.hasKey {
+                if showsWorkspace {
                     MainView(showsSettings: $showsSettings)
                         .transition(.opacity)
                 } else {
@@ -32,9 +33,12 @@ struct RootView: View {
                 }
             }
             .id(localizer.language)
-            .animation(.smooth, value: model.hasKey)
+            .animation(.smooth, value: showsWorkspace)
         }
         .environment(\.locale, localizer.locale)
+        .onChange(of: localizer.language) { _, _ in
+            model.refreshPreviewForLanguageChange()
+        }
         .sheet(isPresented: $showsSettings) {
             SettingsScreen()
                 .environment(\.locale, localizer.locale)

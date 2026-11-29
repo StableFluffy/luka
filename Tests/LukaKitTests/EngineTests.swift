@@ -274,6 +274,50 @@ import Testing
 }
 
 @MainActor
+@Suite struct SampleSessionTests {
+    @Test func buildsLocalizedSampleTranscriptWithSpeakersAndCaptions() {
+        for language in UILanguage.allCases {
+            let transcript = SampleSession.makeTranscript(language: language)
+            #expect(transcript.hasStarted)
+            #expect(!transcript.title.isEmpty)
+            #expect(transcript.lines.count == 4)
+            #expect(transcript.visibleSpeakers.count == 2)
+            #expect(transcript.visibleSpeakers.allSatisfy { !$0.name.isEmpty })
+            #expect(transcript.lines.allSatisfy { !$0.original.isEmpty && !$0.translatedText.isEmpty && $0.expectsTranslation })
+            #expect(transcript.lines.allSatisfy { !$0.isOpen })
+
+            // Verify speaker names match the language each speaker actually speaks.
+            let firstSpeaker = transcript.speaker(transcript.lines[0].speaker)
+            let secondSpeaker = transcript.speaker(transcript.lines[1].speaker)
+            switch language {
+            case .ko:
+                #expect(firstSpeaker?.name == "Alex")
+                #expect(secondSpeaker?.name == "민아")
+                #expect(transcript.lines[0].language == "en")
+                #expect(transcript.lines[1].language == "ko")
+            case .zh:
+                #expect(firstSpeaker?.name == "Alex")
+                #expect(secondSpeaker?.name == "小琳")
+                #expect(transcript.lines[0].language == "en")
+                #expect(transcript.lines[1].language == "zh")
+            case .en, .system:
+                #expect(firstSpeaker?.name == "Mina")
+                #expect(secondSpeaker?.name == "Alex")
+                #expect(transcript.lines[0].language == "ko")
+                #expect(transcript.lines[1].language == "en")
+            }
+
+            let metrics = CaptionMetrics(fontSize: 32)
+            let blocks = CaptionLayout.blocks(from: transcript, dual: true)
+            let rows = CaptionLayout.rows(blocks, width: 340, metrics: metrics, dual: true, budget: 480, originalBelow: true) {
+                $0.map(transcript.canonical) == $1.map(transcript.canonical)
+            }
+            #expect(!rows.isEmpty)
+        }
+    }
+}
+
+@MainActor
 @Suite struct SessionStoreTests {
     @Test func deletingLastLineOfSavedSessionPersistsAcrossReload() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("luka-store-\(UUID().uuidString)", isDirectory: true)

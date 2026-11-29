@@ -7,6 +7,7 @@ struct OnboardingView: View {
     @State private var key = ""
     @State private var checking = false
     @State private var problem: String?
+    @State private var showsPrivacy = false
     @FocusState private var focused: Bool
 
     private var trimmedKey: String {
@@ -69,38 +70,68 @@ struct OnboardingView: View {
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     } else {
-                        Text(tr("Stored in this device’s Keychain and sent only to Soniox."))
+                        Text(tr("Your key stays in this device’s Keychain. Microphone audio is sent directly to Soniox — Luka has no server."))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }
 
-                Button(action: connect) {
-                    ZStack {
-                        Text(tr("Connect Soniox")).opacity(checking ? 0 : 1)
-                        if checking { ProgressView() }
+                VStack(spacing: 12) {
+                    Button(action: connect) {
+                        ZStack {
+                            Text(tr("Connect Soniox")).opacity(checking ? 0 : 1)
+                            if checking { ProgressView() }
+                        }
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 30)
                     }
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 30)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(trimmedKey.isEmpty || checking)
+
+                    Button {
+                        focused = false
+                        model.startPreview()
+                    } label: {
+                        Text(tr("Preview Sample Session"))
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 30)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .disabled(checking)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(trimmedKey.isEmpty || checking)
 
-                Link(tr("Get a key at console.soniox.com"), destination: URL(string: "https://console.soniox.com")!)
-                    .font(.subheadline)
-
-                Text(tr("Soniox bills per hour of audio. Luka pauses the stream when it goes quiet."))
+                Text(tr("Bring your own Soniox API key. Luka pauses the stream when it goes quiet to reduce API usage."))
                     .font(.footnote)
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)
+
+                Button(tr("Privacy Policy")) {
+                    focused = false
+                    showsPrivacy = true
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 28)
             .frame(maxWidth: 480)
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .sheet(isPresented: $showsPrivacy) {
+            NavigationStack {
+                PrivacyScreen()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(tr("Done")) { showsPrivacy = false }
+                        }
+                    }
+            }
+            .environment(\.locale, Localizer.shared.locale)
+        }
     }
 
     private func connect() {

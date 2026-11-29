@@ -94,8 +94,8 @@ Listen to Mac audio, the microphone, or both. The interface speaks English, í•œê
 
 ## Privacy
 
-Audio goes straight from your Mac to Soniox over WebSocket; there is no Luka server.
-The API key is AES-GCM encrypted in `~/Library/Application Support/Luka/`, sessions are JSON files next to it.
+Audio goes straight from your Mac, iPhone, or iPad to Soniox over an encrypted connection (WSS/HTTPS) using your own API key; there is no Luka server and no tracking or analytics.
+On macOS, the API key is AES-GCM encrypted in `~/Library/Application Support/Luka/`; on iPhone and iPad, it is stored in the device Keychain. Sessions stay on your device as JSON files and can be deleted at any time. See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
 
 ## Build from source
 

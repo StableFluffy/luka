@@ -53,8 +53,13 @@ struct TranscriptScroll: View {
                 .defaultScrollAnchor(isLive ? .bottom : .top)
                 .onScrollGeometryChange(for: Bool.self) { geo in
                     // The visible rect, not the container: the navigation bar's inset would otherwise
-                    // keep the bottom out of reach and stop following for good.
-                    geo.visibleRect.maxY >= geo.contentSize.height - 80
+                    // keep the bottom out of reach and stop following for good. When the scroll view
+                    // hasn't sized yet or the entire transcript fits in the viewport (e.g. on iPad),
+                    // treat it as already at the bottom.
+                    guard geo.containerSize.height > 0, geo.contentSize.height > geo.containerSize.height else {
+                        return true
+                    }
+                    return geo.visibleRect.maxY >= geo.contentSize.height - 80
                 } action: { _, atBottom in
                     following = atBottom
                 }
@@ -167,7 +172,7 @@ struct TurnView: View {
                             Button(tr("Delete Line"), systemImage: "trash", role: .destructive) {
                                 withAnimation(.smooth) {
                                     transcript.delete(line: line.id)
-                                    model.store.save(transcript)
+                                    model.save(transcript)
                                 }
                             }
                         }
@@ -316,7 +321,7 @@ private struct EditLineSheet: View {
                 }
             }
         }
-        model.store.save(transcript)
+        model.save(transcript)
     }
 }
 
