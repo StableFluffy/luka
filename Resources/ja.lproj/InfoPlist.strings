@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Luka はマイクから聞こえる音声を文字起こし・翻訳します。";
+"NSAudioCaptureUsageDescription" = "Luka は Mac で再生中のオーディオを文字起こし・翻訳します。";

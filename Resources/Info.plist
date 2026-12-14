@@ -17,6 +17,7 @@
 		<string>en</string>
 		<string>ko</string>
 		<string>zh-Hans</string>
+		<string>ja</string>
 	</array>
 	<key>CFBundleName</key>
 	<string>Luka</string>

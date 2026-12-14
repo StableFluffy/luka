@@ -12,6 +12,9 @@ import Testing
         #expect(fresh == LanguageSettings.defaults(preferred: "ko"))
         #expect(fresh.languageA == "en" && fresh.languageB == "ko" && fresh.languageC == "zh")
 
+        let japanese = LanguageSettings.defaults(preferred: "ja")
+        #expect(japanese.target == "ja" && japanese.languageA == "en" && japanese.languageB == "ja" && japanese.languageC == "ko")
+
         var changed = fresh
         changed.mode = .threeWay
         changed.source = "ja"

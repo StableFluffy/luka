@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="../README.md">English</a> | <b>한국어</b> | <a href="README.zh.md">中文</a>
+  <a href="../README.md">English</a> | <b>한국어</b> | <a href="README.zh.md">中文</a> | <a href="README.ja.md">日本語</a>
 </p>
 
 <p align="center">
@@ -90,7 +90,7 @@ Luka 안에서: <kbd>⌘</kbd><kbd>E</kbd> 지금 말하는 사람 이름 짓기
 | 양방향 | 대화용, 양쪽을 서로의 언어로 |
 | 받아쓰기 | 번역 없이 받아 적기 |
 
-Mac 오디오, 마이크, 또는 둘 다. 인터페이스는 English, 한국어, 中文.
+Mac 오디오, 마이크, 또는 둘 다. 인터페이스는 English, 한국어, 中文, 日本語.
 
 ## 개인정보
 

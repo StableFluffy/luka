@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <b>English</b> | <a href="docs/README.ko.md">한국어</a> | <a href="docs/README.zh.md">中文</a>
+  <b>English</b> | <a href="docs/README.ko.md">한국어</a> | <a href="docs/README.zh.md">中文</a> | <a href="docs/README.ja.md">日本語</a>
 </p>
 
 <p align="center">
@@ -90,7 +90,7 @@ Inside Luka: <kbd>⌘</kbd><kbd>E</kbd> names whoever is speaking, <kbd>⌘</kbd
 | Two-way | Conversations: each side translated to the other |
 | Transcribe | Write it down, no translation |
 
-Listen to Mac audio, the microphone, or both. The interface speaks English, 한국어 and 中文.
+Listen to Mac audio, the microphone, or both. The interface speaks English, 한국어, 中文 and 日本語.
 
 ## Privacy
 

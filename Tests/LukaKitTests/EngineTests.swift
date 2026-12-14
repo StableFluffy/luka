@@ -300,6 +300,11 @@ import Testing
                 #expect(secondSpeaker?.name == "小琳")
                 #expect(transcript.lines[0].language == "en")
                 #expect(transcript.lines[1].language == "zh")
+            case .ja:
+                #expect(firstSpeaker?.name == "Alex")
+                #expect(secondSpeaker?.name == "美咲")
+                #expect(transcript.lines[0].language == "en")
+                #expect(transcript.lines[1].language == "ja")
             case .en, .system:
                 #expect(firstSpeaker?.name == "Mina")
                 #expect(secondSpeaker?.name == "Alex")
@@ -360,20 +365,23 @@ import Testing
 }
 
 @Suite struct StringsTests {
-    /// A repeated key in either table crashes on first use, so load both here.
-    @Test func everyKoreanKeyHasAChineseTranslation() {
+    /// A repeated key in any table crashes on first use, so load all of them here.
+    @Test func everyLocalizedTableHasMatchingNonEmptyKeys() {
         #expect(Set(Strings.ko.keys) == Set(Strings.zh.keys))
+        #expect(Set(Strings.ko.keys) == Set(Strings.ja.keys))
         #expect(Strings.ko.values.allSatisfy { !$0.isEmpty })
         #expect(Strings.zh.values.allSatisfy { !$0.isEmpty })
+        #expect(Strings.ja.values.allSatisfy { !$0.isEmpty })
     }
 
     @Test func formatStringsKeepTheirPlaceholders() {
-        for (key, value) in Strings.ko.merging(Strings.zh, uniquingKeysWith: { a, _ in a }) {
+        let allKeys = Set(Strings.ko.keys).union(Strings.zh.keys).union(Strings.ja.keys)
+        for key in allKeys {
             for placeholder in ["%@", "%d"] where key.contains(placeholder) {
                 #expect(Strings.ko[key]?.contains(placeholder) == true, "ko: \(key)")
                 #expect(Strings.zh[key]?.contains(placeholder) == true, "zh: \(key)")
+                #expect(Strings.ja[key]?.contains(placeholder) == true, "ja: \(key)")
             }
-            _ = value
         }
     }
 }

@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="../README.md">English</a> | <a href="README.ko.md">한국어</a> | <b>中文</b>
+  <a href="../README.md">English</a> | <a href="README.ko.md">한국어</a> | <b>中文</b> | <a href="README.ja.md">日本語</a>
 </p>
 
 <p align="center">
@@ -90,7 +90,7 @@ curl -fsSL https://raw.githubusercontent.com/StableFluffy/luka/main/install.sh |
 | 双向 | 对话：双方互译 |
 | 转写 | 只记录，不翻译 |
 
-可收听 Mac 音频、麦克风或两者。界面支持 English、한국어、中文。
+可收听 Mac 音频、麦克风或两者。界面支持 English、한국어、中文、日本語。
 
 ## 隐私
 

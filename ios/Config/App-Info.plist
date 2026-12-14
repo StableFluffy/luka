@@ -9,6 +9,7 @@
 		<string>en</string>
 		<string>ko</string>
 		<string>zh-Hans</string>
+		<string>ja</string>
 	</array>
 	<!-- Keeps listening through the microphone, and captions in Picture in Picture, while in the background. -->
 	<key>UIBackgroundModes</key>

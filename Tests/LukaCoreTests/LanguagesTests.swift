@@ -23,6 +23,17 @@ import Testing
         #expect(!Languages.matches("ko", query: "French", in: zh))
     }
 
+    @Test func matchesLocalizedEnglishNativeAndCodeInJapaneseLocale() {
+        let ja = Locale(identifier: "ja")
+        #expect(Languages.matches("en", query: "英語", in: ja))
+        #expect(Languages.matches("en", query: "English", in: ja))
+        #expect(Languages.matches("ko", query: "韓国語", in: ja))
+        #expect(Languages.matches("ko", query: "한국어", in: ja))
+        #expect(Languages.matches("ja", query: "日本語", in: ja))
+        #expect(Languages.matches("ja", query: "ja", in: ja))
+        #expect(!Languages.matches("ja", query: "French", in: ja))
+    }
+
     @Test func emptyOrWhitespaceQueryMatchesAll() {
         let en = Locale(identifier: "en")
         #expect(Languages.matches("ko", query: "", in: en))
